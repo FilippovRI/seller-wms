@@ -12,6 +12,7 @@ import { StatementPage } from "./reports";
 import { OverviewPage } from "./overview";
 import { HistoryPage } from "./history";
 import { MoneyPage } from "./money";
+import { MarkingPage } from "./marking";
 import { SessionContext, type SessionUser } from "./session";
 import { APP_VERSION } from "../../src/version.ts";
 
@@ -27,7 +28,7 @@ const catalogLinks: LinkItem[] = [
 ];
 
 const reportLinks: LinkItem[] = [
-  ["/overview", "Где и сколько"], ["/history", "\u0418\u0441\u0442\u043e\u0440\u0438\u044f"], ["/money", "\u0414\u0435\u043d\u044c\u0433\u0438"],
+  ["/overview", "Где и сколько"], ["/history", "\u0418\u0441\u0442\u043e\u0440\u0438\u044f"], ["/money", "\u0414\u0435\u043d\u044c\u0433\u0438"], ["/marking", "\u0427\u0435\u0441\u0442\u043d\u044b\u0439 \u0437\u043d\u0430\u043a"],
   ["/stock", "Остатки"],
   ["/reports/suppliers", "Ведомость по поставщикам"],
   ["/reports/shipments", "Ведомость по отгрузкам"],
@@ -183,7 +184,8 @@ function Shell({ user, onLogout }: { user: SessionUser; onLogout: () => void }) 
             <Route path="/documents" element={<DocumentsRoute user={user} />} />
             <Route path="/tasks" element={gate(user, "/tasks", user.role !== "fulfillment", <TasksPage />)} />
             <Route path="/overview" element={gate(user, "/overview", user.role !== "fulfillment", <OverviewPage />)} />
-            <Route path="/money" element={gate(user, "/money", user.role !== "fulfillment", <MoneyPage />)} />
+            <Route path="/marking" element={gate(user, "/marking", user.role !== "fulfillment", <MarkingPage />)} />
+<Route path="/money" element={gate(user, "/money", user.role !== "fulfillment", <MoneyPage />)} />
 <Route path="/history" element={gate(user, "/history", user.role !== "fulfillment", <HistoryPage />)} />
           <Route path="/stock" element={gate(user, "/stock", user.role !== "fulfillment", <StockPage />)} />
             <Route path="/reports/suppliers" element={gate(user, "/reports/suppliers", user.role !== "fulfillment", <StatementPage kind="suppliers" />)} />
