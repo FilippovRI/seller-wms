@@ -3,7 +3,7 @@ import { api, useData } from "./api";
 import { daysAgo, fmtDate, fmtDateTime, isoDay } from "./fmt";
 import { PeriodPicker, periodDays, type Period } from "./period";
 
-interface Row { nmId?: string; sold?: number; cover?: number | null; itemId: string | null; sku: string; name: string; own: number; fulfillment: number; transit: number; fboBook: number; ffApi: number; reserved: number; wb: number; toClient: number; fromClient: number; total: number; nvrsk?: number; manual?: number | null; manualDiff?: number | null; flags: string[]; byWarehouse: { name: string; type: string; qty: number }[]; byWb: { name: string; qty: number }[]; card?: { nmId: string; photo: string; photoBig: string; brand: string; subject: string; title: string; vendorCode: string; dimensions: { length?: number; width?: number; height?: number; weight?: number } | null; sizes: string[]; characteristics: { name: string; value: string }[] } }
+interface Row { nmId?: string; sold?: number; ffShare?: number | null; soldFf?: number | null; soldOwn?: number | null; cover?: number | null; itemId: string | null; sku: string; name: string; own: number; fulfillment: number; transit: number; fboBook: number; ffApi: number; reserved: number; wb: number; toClient: number; fromClient: number; total: number; nvrsk?: number; manual?: number | null; manualDiff?: number | null; flags: string[]; byWarehouse: { name: string; type: string; qty: number }[]; byWb: { name: string; qty: number }[]; card?: { nmId: string; photo: string; photoBig: string; brand: string; subject: string; title: string; vendorCode: string; dimensions: { length?: number; width?: number; height?: number; weight?: number } | null; sizes: string[]; characteristics: { name: string; value: string }[] } }
 interface Limit { category: string; label: string; blockedUntil: string | null; nextAt: string | null; lastStatus: number | null; lastError: string | null }
 
 const cols: [keyof Row, string][] = [
@@ -31,7 +31,8 @@ export function OverviewPage() {
       const byDay = (r.nmId && data?.sales?.[r.nmId]) || {};
       let sold = 0;
       for (const [d, v] of Object.entries(byDay)) if ((!p.from || d >= p.from) && (!p.to || d <= p.to)) sold += v;
-      return { ...r, sold, cover: sold > 0 ? r.total / (sold / days) : null };
+      const soldFf = r.ffShare === null || r.ffShare === undefined ? null : Math.round(sold * r.ffShare);
+      return { ...r, sold, soldFf, soldOwn: soldFf === null ? null : sold - soldFf, cover: sold > 0 ? r.total / (sold / days) : null };
     });
   }, [data, q, onlyFlags, p]);
   const fmtN = (v: unknown) => { const n = typeof v === "number" ? v : v === null || v === undefined || v === "" ? NaN : Number(v); return Number.isFinite(n) ? n.toLocaleString("ru-RU") : "\u2014"; };
@@ -107,19 +108,19 @@ const sum = (k: keyof Row) => rows.reduce((a, r) => a + (Number(r[k]) || 0), 0);
       ) : null}
       <div style={{ overflowX: "auto" }}>
         <table>
-          <thead><tr><th>Товар</th><th>Артикул</th>{cols.map(([, l]) => <th key={l} style={{ textAlign: "right" }}>{l}</th>)}<th style={{ textAlign: "right" }}>Продано за период</th><th style={{ textAlign: "right" }}>Дней хватит</th><th>Расхождения</th></tr></thead>
+          <thead><tr><th>Товар</th><th>Артикул</th>{cols.map(([, l]) => <th key={l} style={{ textAlign: "right" }}>{l}</th>)}<th style={{ textAlign: "right" }}>Продано за период</th><th style={{ textAlign: "right" }} title={"\u041e\u0446\u0435\u043d\u043a\u0430 \u043f\u0440\u043e\u043f\u043e\u0440\u0446\u0438\u043e\u043d\u0430\u043b\u044c\u043d\u043e \u043f\u0440\u0438\u0451\u043c\u043a\u0435 WB \u0438\u0437 \u0441\u0432\u043e\u0438\u0445 \u043f\u043e\u0441\u0442\u0430\u0432\u043e\u043a \u0438 \u0438\u0437 \u043f\u043e\u0441\u0442\u0430\u0432\u043e\u043a \u0424\u0424"}>{"\u0418\u0437 \u043d\u0438\u0445 \u0441\u0432\u043e\u0438"}</th><th style={{ textAlign: "right" }}>{"\u0418\u0437 \u043d\u0438\u0445 \u0447\u0435\u0440\u0435\u0437 \u0424\u0424"}</th><th style={{ textAlign: "right" }}>Дней хватит</th><th>Расхождения</th></tr></thead>
           <tbody>
             {rows.map((r, i) => (
               <Fragment key={i}>
                 <tr onClick={() => setOpen(open === i ? null : i)} style={{ cursor: "pointer", background: r.flags.length ? "#fff7e0" : undefined }}>
                   <td style={{ display: "flex", gap: 8, alignItems: "center" }}>{r.card?.photo ? <img src={r.card.photo} alt="" loading="lazy" onClick={(e) => { e.stopPropagation(); setPhoto(r.card?.photoBig || r.card?.photo || null); }} style={{ cursor: "zoom-in",  width: 36, height: 48, objectFit: "cover", borderRadius: 4 }} /> : null}<span>{r.name}{r.card ? <><br /><small style={{ color: "#888" }}>{[r.card.brand, r.card.subject, "nm " + r.card.nmId].filter(Boolean).join(" · ")}</small></> : null}</span></td><td>{r.sku}</td>
                   {cols.map(([k]) => <td key={k} style={{ textAlign: "right", fontWeight: k === "total" ? 600 : undefined }}>{fmtN(r[k])}</td>)}
-                  <td style={{ textAlign: "right" }}>{fmtN(r.sold ?? 0)}</td>
+                  <td style={{ textAlign: "right" }}>{fmtN(r.sold ?? 0)}</td><td style={{ textAlign: "right" }}>{r.soldOwn === null || r.soldOwn === undefined ? "\u2014" : fmtN(r.soldOwn)}</td><td style={{ textAlign: "right" }} title={r.ffShare === null || r.ffShare === undefined ? "" : "\u0434\u043e\u043b\u044f \u0424\u0424 " + Math.round(r.ffShare * 100) + "%"}>{r.soldFf === null || r.soldFf === undefined ? "\u2014" : fmtN(r.soldFf)}</td>
                   <td style={{ textAlign: "right", color: r.cover !== null && r.cover !== undefined && r.cover < 14 ? "#c00" : undefined }}>{coverText(r.cover)}</td>
                   <td>{r.flags.join("; ")}</td>
                 </tr>
                 {open === i ? (
-                  <tr><td colSpan={cols.length + 5} style={{ fontSize: 12 }}>
+                  <tr><td colSpan={cols.length + 7} style={{ fontSize: 12 }}>
                     {r.card ? (
                       <div style={{ display: "flex", gap: 12, marginBottom: 6 }}>
                         {r.card.photo ? <img src={r.card.photo} alt="" onClick={() => setPhoto(r.card?.photoBig || r.card?.photo || null)} style={{ width: 90, borderRadius: 6, cursor: "zoom-in" }} /> : null}
@@ -138,7 +139,7 @@ const sum = (k: keyof Row) => rows.reduce((a, r) => a + (Number(r[k]) || 0), 0);
                 ) : null}
               </Fragment>
             ))}
-            <tr style={{ fontWeight: 600 }}><td>Итого</td><td>{rows.length} поз.</td>{cols.map(([k]) => <td key={k} style={{ textAlign: "right" }}>{fmtN(sum(k))}</td>)}<td style={{ textAlign: "right" }}>{fmtN(sum("sold"))}</td><td /><td /></tr>
+            <tr style={{ fontWeight: 600 }}><td>Итого</td><td>{rows.length} поз.</td>{cols.map(([k]) => <td key={k} style={{ textAlign: "right" }}>{fmtN(sum(k))}</td>)}<td style={{ textAlign: "right" }}>{fmtN(sum("sold"))}</td><td style={{ textAlign: "right" }}>{fmtN(sum("soldOwn"))}</td><td style={{ textAlign: "right" }}>{fmtN(sum("soldFf"))}</td><td /><td /></tr>
           </tbody>
         </table>
       </div>

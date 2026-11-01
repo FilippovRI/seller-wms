@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { Queryable } from "./db.js";
 import { HttpError } from "./http.js";
 import { history } from "./history.js";
+import { channelShares, channelTotals, shareFor } from "./wb-split.js";
 
 // Деньги: выплаты WB (недельные отчёты реализации), реестр расходов, себестоимость, прибыль по товарам.
 const DIR = join(process.cwd(), "data");
@@ -57,7 +58,7 @@ export async function money(q: Queryable, orgId: string, from: string, to: strin
   const byNm = new Map(mp.rows.filter((m) => m.item_id).map((m) => [m.article, m.item_id]));
   const bySku = new Map(items.rows.map((i) => [i.sku, i.id]));
   const cost = costPrices();
-  type P = { itemId: string | null; nmId: string; sku: string; name: string; sold: number; returned: number; revenue: number; pay: number; fees: number; logistics: number; storage: number; other: number; costPrice: number | null; cost: number; profit: number };
+  type P = { itemId: string | null; nmId: string; sku: string; name: string; sold: number; returned: number; revenue: number; pay: number; fees: number; logistics: number; storage: number; other: number; costPrice: number | null; cost: number; profit: number; ffShare: number | null; soldOwn: number | null; soldFf: number | null; revenueOwn: number | null; revenueFf: number | null };
   const per = new Map<string, P>();
   const rr = readJson<{ at?: string; rows: Row[] }>(F.rr, { rows: [] });
   const tot = { revenue: 0, pay: 0, fees: 0, logistics: 0, storage: 0, other: 0 };
@@ -68,7 +69,7 @@ export async function money(q: Queryable, orgId: string, from: string, to: strin
     const itemId = byNm.get(nm) ?? bySku.get(str(x.sa)) ?? null;
     const key = itemId ?? (nm ? "nm:" + nm : "—");
     const item = itemId ? items.rows.find((i) => i.id === itemId) : undefined;
-    const p = per.get(key) ?? { itemId, nmId: nm, sku: item?.sku ?? str(x.sa), name: item?.name ?? (nm ? "nm " + nm : "Без товара (общие удержания)"), sold: 0, returned: 0, revenue: 0, pay: 0, fees: 0, logistics: 0, storage: 0, other: 0, costPrice: itemId ? cost[itemId] ?? null : null, cost: 0, profit: 0 };
+    const p = per.get(key) ?? { itemId, nmId: nm, sku: item?.sku ?? str(x.sa), name: item?.name ?? (nm ? "nm " + nm : "Без товара (общие удержания)"), sold: 0, returned: 0, revenue: 0, pay: 0, fees: 0, logistics: 0, storage: 0, other: 0, costPrice: itemId ? cost[itemId] ?? null : null, cost: 0, profit: 0, ffShare: null, soldOwn: null, soldFf: null, revenueOwn: null, revenueFf: null };
     const doc = str(x.doc).toLowerCase();
     const sign = doc.startsWith("продаж") ? 1 : doc.startsWith("возврат") ? -1 : 0;
     if (sign) {
@@ -81,8 +82,14 @@ export async function money(q: Queryable, orgId: string, from: string, to: strin
     p.other += num(x.penalty) + num(x.deduction) + num(x.acceptance);
     per.set(key, p);
   }
+  const shares = channelShares();
   const rows = [...per.values()].map((p) => {
     p.fees = p.revenue - p.pay;
+    const sh = shareFor(shares, p.nmId, p.sku);
+    p.ffShare = sh ? sh.ffShare : null;
+    const net = p.sold - p.returned;
+    p.soldFf = p.ffShare === null ? null : Math.round(net * p.ffShare); p.soldOwn = p.soldFf === null ? null : net - p.soldFf;
+    p.revenueFf = p.ffShare === null ? null : r2(p.revenue * p.ffShare); p.revenueOwn = p.revenueFf === null ? null : r2(p.revenue - p.revenueFf);
     p.cost = (p.costPrice ?? 0) * (p.sold - p.returned);
     p.profit = p.pay - p.logistics - p.storage - p.other - p.cost;
     for (const k of ["revenue", "pay", "fees", "logistics", "storage", "other", "cost", "profit"] as const) p[k] = r2(p[k]);
@@ -102,7 +109,7 @@ export async function money(q: Queryable, orgId: string, from: string, to: strin
     from, to, rrAt: rr.at ?? null, categories: EXPENSE_CATEGORIES,
     payouts: weeks, payoutTotal: r2(weeks.reduce((a, w) => a + num(w.total), 0)),
     expenses: exp, expByCat, expTotal,
-    items: rows, totals: { ...Object.fromEntries(Object.entries(tot).map(([k, v]) => [k, r2(v)])), cost: r2(rows.reduce((a, r) => a + r.cost, 0)), profit: itemsProfit, net },
+    channels: channelTotals(rows), items: rows, totals: { ...Object.fromEntries(Object.entries(tot).map(([k, v]) => [k, r2(v)])), cost: r2(rows.reduce((a, r) => a + r.cost, 0)), profit: itemsProfit, net },
     costs: items.rows.map((i) => ({ itemId: i.id, sku: i.sku, name: i.name, cost: cost[i.id] ?? null })).sort((a, b) => a.name.localeCompare(b.name, "ru")),
   };
 }

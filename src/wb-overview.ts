@@ -5,6 +5,7 @@ import { wbRequest } from "./connectors/wb-limiter.js";
 import { wbCards } from "./wb-cards.js";
 import { ffSnapshot } from "./ff-celicom.js";
 import { wbSales } from "./wb-daily.js";
+import { channelShares, shareFor } from "./wb-split.js";
 
 import type { Queryable } from "./db.js";
 type Row = Record<string, unknown>;
@@ -59,6 +60,7 @@ export async function syncWbStocks(q: Queryable, orgId: string) {
 
 /** СвоРґка "где Рё сколько" по товару: свои склады, фулфилмент, РІ пути, FBO по учёту, факт WB Рё расхожРґения. */
 export async function overview(q: Queryable, orgId: string) {
+  const shares = channelShares();
   const items = await q.query<{ id: string; sku: string; name: string; barcode: string }>("SELECT id, sku, name, barcode FROM items WHERE organization_id = $1", [orgId]);
   const bal = await q.query<{ item_id: string; type: string; wname: string; on_hand: number; reserved: number }>(
     `SELECT b.item_id, w.type, w.name AS wname, SUM(b.on_hand) AS on_hand, SUM(b.reserved) AS reserved
@@ -109,6 +111,8 @@ export async function overview(q: Queryable, orgId: string) {
     if (card) { r.nmId = card.nmId; r.card = { nmId: card.nmId, photo: card.photo, photoBig: card.photoBig, brand: card.brand, subject: card.subject, title: card.title, vendorCode: card.vendorCode, dimensions: card.dimensions, sizes: card.sizes.map((s) => s.techSize || s.wbSize).filter(Boolean), characteristics: card.characteristics.slice(0, 12) }; if (!r.itemId) r.name = card.title || r.name; }
     if (snap && r.itemId && num(r.fboBook) !== num(r.wb)) r.flags.push("учёт FBO ≠ WB: " + (num(r.wb) - num(r.fboBook)));
     r.total = num(r.own) + (ff ? num(r.ffApi) : num(r.fulfillment)) + num(r.transit) + num(r.wb) + num(r.toClient) + num(r.fromClient);
+    const sh = shareFor(shares, r.nmId, r.sku, r.card ? (r.card as Row).vendorCode : "");
+    r.ffShare = sh ? sh.ffShare : null;
     const mq = r.itemId ? manual.get(String(r.itemId)) : undefined;
     if (mq !== undefined) { r.manual = mq; r.manualDiff = num(r.total) - mq; }
     return r;
