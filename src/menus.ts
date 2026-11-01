@@ -16,6 +16,7 @@ export const menuCatalog = [
   ["/documents?journal=sale", "Реализация"],
   ["/documents?journal=customer_return", "Возврат товаров клиента"],
   ["/tasks", "Задания склада"],
+  ["/overview", "Где и сколько"],
   ["/stock", "Остатки"],
   ["/reports/suppliers", "Ведомость по поставщикам"],
   ["/reports/shipments", "Ведомость по отгрузкам"],

@@ -1,0 +1,88 @@
+﻿import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { HttpError } from "./http.js";
+import { wbRequest } from "./connectors/wb-limiter.js";
+
+import type { Queryable } from "./db.js";
+type Row = Record<string, unknown>;
+export interface WbStockRow { nmId: string; vendorCode: string; barcode: string; warehouse: string; quantity: number; toClient: number; fromClient: number }
+interface Snapshot { at: string; rows: WbStockRow[]; raw?: unknown }
+
+const FILE = join(process.cwd(), "data", "wb-stocks.json");
+const str = (v: unknown) => (v === null || v === undefined ? "" : String(v));
+const num = (v: unknown) => Number(v) || 0;
+
+export function wbSnapshot(): Snapshot | null {
+  try { return existsSync(FILE) ? JSON.parse(readFileSync(FILE, "utf8")) : null; } catch { return null; }
+}
+
+async function wbToken(q: Queryable, orgId: string) {
+  const r = await q.query<{ wb_token: string }>("SELECT wb_token FROM companies WHERE organization_id = $1 AND wb_token <> ''", [orgId]);
+  if (!r.rows[0]) throw new HttpError(400, "РќРµ Р·Р°РґР°РЅ С‚РѕРєРµРЅ WB РІ РѕСЂРіР°РЅРёР·Р°С†РёРё");
+  return r.rows[0].wb_token;
+}
+
+/** РћСЃС‚Р°С‚РєРё РЅР° СЃРєР»Р°РґР°С… WB С‡РµСЂРµР· РђРЅР°Р»РёС‚РёРєСѓ (supplier/stocks РѕС‚РєР»СЋС‡С‘РЅ 23.06.2026). РќСѓР¶РµРЅ РїРµСЂСЃРѕРЅР°Р»СЊРЅС‹Р№/СЃРµСЂРІРёСЃРЅС‹Р№ С‚РѕРєРµРЅ СЃ РєР°С‚РµРіРѕСЂРёРµР№ "РђРЅР°Р»РёС‚РёРєР°". */
+export async function syncWbStocks(q: Queryable, orgId: string) {
+  const token = await wbToken(q, orgId);
+  const limit = 250_000;
+  const items: Row[] = [];
+  let first: unknown;
+  for (let offset = 0, page = 0; page < 10; page++, offset += limit) {
+    const r = (await wbRequest("https://seller-analytics-api.wildberries.ru/api/analytics/v1/stocks-report/wb-warehouses", { token, body: { limit, offset } })) as Row;
+    first ??= r;
+    const d = (r?.data ?? r) as Row;
+    const list = (d?.items ?? d?.rows ?? (Array.isArray(d) ? d : [])) as Row[];
+    items.push(...list);
+    if (list.length < limit) break;
+  }
+  const rows: WbStockRow[] = items.map((x) => ({
+    nmId: str(x.nmId ?? x.nmID), vendorCode: str(x.vendorCode ?? x.supplierArticle), barcode: str(x.barcode),
+    warehouse: str(x.warehouseName ?? x.officeName ?? x.warehouseId) || "?",
+    quantity: num(x.quantity ?? x.stockCount ?? x.quantityFull), toClient: num(x.inWayToClient ?? x.toClientCount), fromClient: num(x.inWayFromClient ?? x.fromClientCount),
+  }));
+  const snap: Snapshot = { at: new Date().toISOString(), rows, raw: rows.length ? undefined : JSON.stringify(first).slice(0, 2000) };
+  mkdirSync(join(process.cwd(), "data"), { recursive: true });
+  writeFileSync(FILE, JSON.stringify(snap));
+  return { at: snap.at, rows: rows.length, raw: snap.raw };
+}
+
+/** РЎРІРѕРґРєР° "РіРґРµ Рё СЃРєРѕР»СЊРєРѕ" РїРѕ С‚РѕРІР°СЂСѓ: СЃРІРѕРё СЃРєР»Р°РґС‹, С„СѓР»С„РёР»РјРµРЅС‚, РІ РїСѓС‚Рё, FBO РїРѕ СѓС‡С‘С‚Сѓ, С„Р°РєС‚ WB Рё СЂР°СЃС…РѕР¶РґРµРЅРёСЏ. */
+export async function overview(q: Queryable, orgId: string) {
+  const items = await q.query<{ id: string; sku: string; name: string; barcode: string }>("SELECT id, sku, name, barcode FROM items WHERE organization_id = $1", [orgId]);
+  const bal = await q.query<{ item_id: string; type: string; wname: string; on_hand: number; reserved: number }>(
+    `SELECT b.item_id, w.type, w.name AS wname, SUM(b.on_hand) AS on_hand, SUM(b.reserved) AS reserved
+     FROM balances b JOIN warehouses w ON w.id = b.warehouse_id
+     WHERE b.organization_id = $1 GROUP BY b.item_id, w.type, w.name`, [orgId]);
+  const snap = wbSnapshot();
+  type R = Row & { flags: string[]; byWarehouse: Row[]; byWb: Row[] };
+  const blank = (itemId: string | null, sku: string, name: string): R => ({ itemId, sku, name, own: 0, fulfillment: 0, transit: 0, fboBook: 0, reserved: 0, wb: 0, toClient: 0, fromClient: 0, flags: [], byWarehouse: [], byWb: [] });
+  const map = new Map<string, R>();
+  const keys = new Map<string, string>();
+  for (const i of items.rows) {
+    map.set(i.id, blank(i.id, i.sku, i.name));
+    for (const k of [i.sku, i.barcode]) if (k) keys.set(k, i.id);
+  }
+  for (const b of bal.rows) {
+    const r = map.get(b.item_id); if (!r) continue;
+    const qty = num(b.on_hand);
+    const f = b.type === "own" ? "own" : b.type === "fulfillment" ? "fulfillment" : b.type === "transit" ? "transit" : "fboBook";
+    r[f] = num(r[f]) + qty; r.reserved = num(r.reserved) + num(b.reserved);
+    r.byWarehouse.push({ name: b.wname, type: b.type, qty });
+  }
+  for (const w of snap?.rows ?? []) {
+    const id = keys.get(w.barcode) || keys.get(w.vendorCode) || keys.get(w.nmId);
+    const key = id ?? "wb:" + (w.vendorCode || w.nmId || w.barcode);
+    let r = map.get(key);
+    if (!r) { r = blank(null, w.vendorCode, w.vendorCode || w.nmId); r.flags.push("РЅРµС‚ РІ РЅРѕРјРµРЅРєР»Р°С‚СѓСЂРµ"); map.set(key, r); }
+    r.wb = num(r.wb) + w.quantity; r.toClient = num(r.toClient) + w.toClient; r.fromClient = num(r.fromClient) + w.fromClient;
+    if (w.quantity) r.byWb.push({ name: w.warehouse, qty: w.quantity });
+  }
+  const rows = [...map.values()].map((r) => {
+    if (snap && r.itemId && num(r.fboBook) !== num(r.wb)) r.flags.push("СѓС‡С‘С‚ FBO в‰  WB: " + (num(r.wb) - num(r.fboBook)));
+    r.total = num(r.own) + num(r.fulfillment) + num(r.transit) + num(r.wb) + num(r.toClient) + num(r.fromClient);
+    return r;
+  }).filter((r) => num(r.total) || num(r.fboBook) || r.flags.length);
+  rows.sort((a, b) => str(a.name).localeCompare(str(b.name), "ru"));
+  return { wbAt: snap?.at ?? null, rows };
+}

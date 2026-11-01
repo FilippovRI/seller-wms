@@ -9,6 +9,7 @@ import { CompaniesPage } from "./companies";
 import { EmployeesPage } from "./employees";
 import { CustomersPage, DocumentsPage, HomePage, ItemsPage, MarketPage, StockPage, SuppliersPage, TasksPage, TrackerPage, WarehousesPage } from "./pages";
 import { StatementPage } from "./reports";
+import { OverviewPage } from "./overview";
 import { SessionContext, type SessionUser } from "./session";
 import { APP_VERSION } from "../../src/version.ts";
 
@@ -24,6 +25,7 @@ const catalogLinks: LinkItem[] = [
 ];
 
 const reportLinks: LinkItem[] = [
+  ["/overview", "Где и сколько"],
   ["/stock", "Остатки"],
   ["/reports/suppliers", "Ведомость по поставщикам"],
   ["/reports/shipments", "Ведомость по отгрузкам"],
@@ -178,7 +180,8 @@ function Shell({ user, onLogout }: { user: SessionUser; onLogout: () => void }) 
             <Route path="/employees" element={gate(user, "/employees", user.role !== "fulfillment", <EmployeesPage />)} />
             <Route path="/documents" element={<DocumentsRoute user={user} />} />
             <Route path="/tasks" element={gate(user, "/tasks", user.role !== "fulfillment", <TasksPage />)} />
-            <Route path="/stock" element={gate(user, "/stock", user.role !== "fulfillment", <StockPage />)} />
+            <Route path="/overview" element={gate(user, "/overview", user.role !== "fulfillment", <OverviewPage />)} />
+          <Route path="/stock" element={gate(user, "/stock", user.role !== "fulfillment", <StockPage />)} />
             <Route path="/reports/suppliers" element={gate(user, "/reports/suppliers", user.role !== "fulfillment", <StatementPage kind="suppliers" />)} />
             <Route path="/reports/shipments" element={gate(user, "/reports/shipments", user.role !== "fulfillment", <StatementPage kind="shipments" />)} />
             <Route path="/market" element={gate(user, "/market", user.role === "admin", <MarketPage />)} />

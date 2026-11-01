@@ -1,4 +1,5 @@
 import { HttpError } from "../http.js";
+import { wbRequest } from "./wb-limiter.js";
 import {
   buildOzonStockBody,
   buildWbStockBody,
@@ -35,10 +36,7 @@ export async function pullLiveOrders(account: LiveAccount): Promise<RemoteOrder[
   }
   if (account.platform === "wildberries") {
     const token = secret(account, "token", "WB_API_TOKEN");
-    const body = await requestJson("https://marketplace-api.wildberries.ru/api/v3/orders/new", {
-      method: "GET",
-      headers: { Authorization: token },
-    });
+    const body = await wbRequest("https://marketplace-api.wildberries.ru/api/v3/orders/new", { method: "GET", token });
     return parseWbOrders(body);
   }
   const token = secret(account, "apiKey", "YM_API_KEY");
@@ -63,9 +61,9 @@ export async function pushLiveStock(
   }
   if (account.platform === "wildberries") {
     const warehouseId = secret(account, "warehouseId", "WB_WAREHOUSE_ID");
-    return requestJson(`https://marketplace-api.wildberries.ru/api/v3/stocks/${warehouseId}`, {
+    return wbRequest(`https://marketplace-api.wildberries.ru/api/v3/stocks/${warehouseId}`, {
       method: "PUT",
-      headers: { Authorization: secret(account, "token", "WB_API_TOKEN") },
+      token: secret(account, "token", "WB_API_TOKEN"),
       body: buildWbStockBody(rows),
     });
   }
