@@ -34,7 +34,9 @@ export function OverviewPage() {
       return { ...r, sold, cover: sold > 0 ? r.total / (sold / days) : null };
     });
   }, [data, q, onlyFlags, p]);
-  const sum = (k: keyof Row) => rows.reduce((a, r) => a + (Number(r[k]) || 0), 0);
+  const fmtN = (v: unknown) => { const n = typeof v === "number" ? v : v === null || v === undefined || v === "" ? NaN : Number(v); return Number.isFinite(n) ? n.toLocaleString("ru-RU") : "\u2014"; };
+const csvN = (v: unknown) => { const n = Number(v); return v === null || v === undefined || !Number.isFinite(n) ? "" : String(n); };
+const sum = (k: keyof Row) => rows.reduce((a, r) => a + (Number(r[k]) || 0), 0);
 
   async function sync() {
     setBusy(true); setMsg("");
@@ -72,7 +74,7 @@ export function OverviewPage() {
   }
   function exportCsv() {
     const head = ["Товар", "Артикул", ...cols.map((c) => c[1]), "Продано за период", "Дней хватит", "Расхождения"];
-    const lines = [head, ...rows.map((r) => [r.name, r.sku, ...cols.map(([k]) => String(r[k])), String(r.sold ?? 0), coverText(r.cover), r.flags.join("; ")])];
+    const lines = [head, ...rows.map((r) => [r.name, r.sku, ...cols.map(([k]) => csvN(r[k])), csvN(r.sold ?? 0), coverText(r.cover), r.flags.join("; ")])];
     const csv = "\ufeff" + lines.map((l) => l.map((v) => '"' + String(v).replace(/"/g, '""') + '"').join(";")).join("\n");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
@@ -111,8 +113,8 @@ export function OverviewPage() {
               <Fragment key={i}>
                 <tr onClick={() => setOpen(open === i ? null : i)} style={{ cursor: "pointer", background: r.flags.length ? "#fff7e0" : undefined }}>
                   <td style={{ display: "flex", gap: 8, alignItems: "center" }}>{r.card?.photo ? <img src={r.card.photo} alt="" loading="lazy" onClick={(e) => { e.stopPropagation(); setPhoto(r.card?.photoBig || r.card?.photo || null); }} style={{ cursor: "zoom-in",  width: 36, height: 48, objectFit: "cover", borderRadius: 4 }} /> : null}<span>{r.name}{r.card ? <><br /><small style={{ color: "#888" }}>{[r.card.brand, r.card.subject, "nm " + r.card.nmId].filter(Boolean).join(" · ")}</small></> : null}</span></td><td>{r.sku}</td>
-                  {cols.map(([k]) => <td key={k} style={{ textAlign: "right", fontWeight: k === "total" ? 600 : undefined }}>{Number(r[k]).toLocaleString("ru-RU")}</td>)}
-                  <td style={{ textAlign: "right" }}>{(r.sold ?? 0).toLocaleString("ru-RU")}</td>
+                  {cols.map(([k]) => <td key={k} style={{ textAlign: "right", fontWeight: k === "total" ? 600 : undefined }}>{fmtN(r[k])}</td>)}
+                  <td style={{ textAlign: "right" }}>{fmtN(r.sold ?? 0)}</td>
                   <td style={{ textAlign: "right", color: r.cover !== null && r.cover !== undefined && r.cover < 14 ? "#c00" : undefined }}>{coverText(r.cover)}</td>
                   <td>{r.flags.join("; ")}</td>
                 </tr>
@@ -135,7 +137,7 @@ export function OverviewPage() {
                 ) : null}
               </Fragment>
             ))}
-            <tr style={{ fontWeight: 600 }}><td>Итого</td><td>{rows.length} поз.</td>{cols.map(([k]) => <td key={k} style={{ textAlign: "right" }}>{sum(k).toLocaleString("ru-RU")}</td>)}<td style={{ textAlign: "right" }}>{sum("sold").toLocaleString("ru-RU")}</td><td /><td /></tr>
+            <tr style={{ fontWeight: 600 }}><td>Итого</td><td>{rows.length} поз.</td>{cols.map(([k]) => <td key={k} style={{ textAlign: "right" }}>{fmtN(sum(k))}</td>)}<td style={{ textAlign: "right" }}>{fmtN(sum("sold"))}</td><td /><td /></tr>
           </tbody>
         </table>
       </div>
