@@ -489,7 +489,7 @@ export async function confirmTask(
       status: "posted",
       basisDocumentId,
       responsibleUserId: userId,
-      payload: { taskId, orderId: payload.orderId, warehouseId: (await ownLocation(q, line.locationId)).warehouse_id, lines: [{ itemId: line.itemId, qty: scan.qty, locationId: line.locationId }] },
+      payload: { taskId, orderId: payload.orderId, warehouseId: (await ownLocation(q, line.locationId)).warehouse_id, lines: [{ itemId: line.itemId, qty: scan.qty, locationId: line.locationId, markingCodes: scan.markingCodes ?? [] }] },
       command: {
         type: "shipment",
         warehouseId: (await ownLocation(q, line.locationId)).warehouse_id,
@@ -512,6 +512,7 @@ export async function confirmTask(
     const fromWarehouseId = (await ownLocation(q, line.locationId)).warehouse_id;
     const saved = await shipToExternal(q, orgId, {
       fromWarehouseId,
+      extra: { taskId, supplyId: payload.supplyId, fromWarehouseId },
       toWarehouseId: payload.toWarehouseId,
       responsibleUserId: userId,
       consumeReservation: true,
@@ -834,28 +835,157 @@ export async function cancelOrder(q: Queryable, orgId: string, orderId: string, 
   return { orderId, status: "cancelled" };
 }
 
-export async function shipOrderFromWeb(q: Queryable, orgId: string, orderId: string, userId?: string | null) {
+async function confirmRemaining(
+  q: Queryable,
+  orgId: string,
+  taskId: string,
+  userId: string | null | undefined,
+  marks: Record<string, string[]>,
+) {
+  const full = await q.query("SELECT payload FROM warehouse_tasks WHERE id = $1", [taskId]);
+  const payload = asJson<TaskPayload>(full.rows[0]?.payload);
+  const pool = new Map(Object.entries(marks).map(([key, codes]) => [key, [...codes]]));
+  let last: { taskId: string; documentId: string | null; status: string } | null = null;
+  for (const line of payload.lines) {
+    const left = line.qty - line.confirmedQty;
+    if (left <= 0) continue;
+    const codes = pool.get(line.id) ?? (pool.get(line.itemId) ?? []).splice(0, left);
+    if (line.requiresMarking && codes.length !== left) throw new HttpError(400, `\u041d\u0443\u0436\u043d\u044b \u043a\u043e\u0434\u044b \u043c\u0430\u0440\u043a\u0438\u0440\u043e\u0432\u043a\u0438: ${line.sku}`);
+    last = await confirmTask(q, orgId, taskId, {
+      lineId: line.id,
+      locationBarcode: line.locationBarcode,
+      itemBarcode: line.barcodes?.[0] ?? line.barcode,
+      qty: left,
+      markingCodes: line.requiresMarking ? codes : undefined,
+    }, userId);
+  }
+  return last;
+}
+
+export async function shipOrderFromWeb(
+  q: Queryable,
+  orgId: string,
+  orderId: string,
+  userId?: string | null,
+  marks: Record<string, string[]> = {},
+) {
   const tasks = await q.query("SELECT id FROM warehouse_tasks WHERE organization_id = $1 AND status = 'open' AND payload->>'orderId' = $2", [
     orgId,
     orderId,
   ]);
   const task = tasks.rows[0] as { id: string } | undefined;
-  if (!task) throw new HttpError(400, "Нет открытого задания на сборку этого заказа");
-  const full = await q.query("SELECT payload FROM warehouse_tasks WHERE id = $1", [task.id]);
-  const payload = asJson<TaskPayload>(full.rows[0]?.payload);
-  let last: { taskId: string; documentId: string | null; status: string } | null = null;
-  for (const line of payload.lines) {
-    const left = line.qty - line.confirmedQty;
-    if (left <= 0) continue;
-    if (line.requiresMarking) throw new HttpError(400, "Маркированный товар отгружается сканом кода на ТСД");
-    last = await confirmTask(q, orgId, task.id, {
-      lineId: line.id,
-      locationBarcode: line.locationBarcode,
-      itemBarcode: line.barcode,
-      qty: left,
-    }, userId);
+  if (!task) throw new HttpError(400, "\u041d\u0435\u0442 \u043e\u0442\u043a\u0440\u044b\u0442\u043e\u0439 \u0437\u0430\u0434\u0430\u0447\u0438 \u043d\u0430 \u043e\u0442\u0433\u0440\u0443\u0437\u043a\u0443");
+  return confirmRemaining(q, orgId, task.id, userId, marks);
+}
+
+export async function shipFboSupplyFromWeb(
+  q: Queryable,
+  orgId: string,
+  supplyId: string,
+  userId?: string | null,
+  marks: Record<string, string[]> = {},
+) {
+  const tasks = await q.query("SELECT id FROM warehouse_tasks WHERE organization_id = $1 AND status = 'open' AND payload->>'supplyId' = $2", [
+    orgId,
+    supplyId,
+  ]);
+  const task = tasks.rows[0] as { id: string } | undefined;
+  if (!task) throw new HttpError(400, "\u041d\u0435\u0442 \u043e\u0442\u043a\u0440\u044b\u0442\u043e\u0439 \u0437\u0430\u0434\u0430\u0447\u0438 \u043d\u0430 \u043e\u0442\u0433\u0440\u0443\u0437\u043a\u0443");
+  await confirmRemaining(q, orgId, task.id, userId, marks);
+  const row = await q.query<{ status: string }>("SELECT status FROM fbo_supplies WHERE id = $1", [supplyId]);
+  return { supplyId, status: row.rows[0]?.status ?? "reserved" };
+}
+
+export async function cancelFboSupply(q: Queryable, orgId: string, supplyId: string, userId?: string | null) {
+  const found = await q.query<{ status: string }>("SELECT status FROM fbo_supplies WHERE organization_id = $1 AND id = $2", [orgId, supplyId]);
+  const supply = found.rows[0];
+  if (!supply) throw new HttpError(404, "\u041f\u043e\u0441\u0442\u0430\u0432\u043a\u0430 \u043d\u0435 \u043d\u0430\u0439\u0434\u0435\u043d\u0430");
+  if (supply.status !== "reserved") throw new HttpError(400, "\u041e\u0442\u043c\u0435\u043d\u0438\u0442\u044c \u043c\u043e\u0436\u043d\u043e \u0442\u043e\u043b\u044c\u043a\u043e \u0437\u0430\u0440\u0435\u0437\u0435\u0440\u0432\u0438\u0440\u043e\u0432\u0430\u043d\u043d\u0443\u044e \u043f\u043e\u0441\u0442\u0430\u0432\u043a\u0443");
+  const rows = await q.query<{ item_id: string; location_id: string; qty: number; shipped_qty: number }>(
+    "SELECT item_id, location_id, qty, shipped_qty FROM fbo_supply_lines WHERE supply_id = $1",
+    [supplyId],
+  );
+  const release = rows.rows
+    .map((row) => ({ itemId: row.item_id, locationId: row.location_id, qty: Number(row.qty) - Number(row.shipped_qty) }))
+    .filter((line) => line.qty > 0);
+  if (release.length) {
+    const place = await ownLocation(q, release[0]!.locationId);
+    await saveDocument(q, orgId, {
+      type: "reservation_release",
+      status: "posted",
+      responsibleUserId: userId,
+      payload: { supplyId, lines: release },
+      command: { type: "reservation_release", warehouseId: place.warehouse_id, lines: release },
+    });
   }
-  return last;
+  const shipped = rows.rows.some((row) => Number(row.shipped_qty) > 0);
+  if (shipped) {
+    await q.query("DELETE FROM fbo_supply_lines WHERE supply_id = $1 AND shipped_qty = 0", [supplyId]);
+    await q.query("UPDATE fbo_supply_lines SET qty = shipped_qty WHERE supply_id = $1", [supplyId]);
+  }
+  await q.query("UPDATE fbo_supplies SET status = $1 WHERE id = $2", [shipped ? "in_transit" : "cancelled", supplyId]);
+  await q.query(
+    "UPDATE warehouse_tasks SET status = 'cancelled' WHERE organization_id = $1 AND status = 'open' AND payload->>'supplyId' = $2",
+    [orgId, supplyId],
+  );
+  return { supplyId, status: shipped ? "in_transit" : "cancelled" };
+}
+
+export async function rollbackTaskShipment(
+  q: Queryable,
+  orgId: string,
+  documentId: string,
+  raw: { taskId?: string; orderId?: string; supplyId?: string; lines?: Array<{ itemId: string; qty: number; locationId?: string | null }> },
+) {
+  const lines = raw.lines ?? [];
+  if (raw.taskId) {
+    const found = await q.query<{ payload: unknown; status: string }>(
+      "SELECT payload, status FROM warehouse_tasks WHERE organization_id = $1 AND id = $2 FOR UPDATE",
+      [orgId, raw.taskId],
+    );
+    const row = found.rows[0];
+    if (row) {
+      const payload = asJson<TaskPayload>(row.payload);
+      for (const line of lines) {
+        const target =
+          payload.lines.find((item) => item.itemId === line.itemId && (!line.locationId || item.locationId === line.locationId) && item.confirmedQty >= Number(line.qty)) ??
+          payload.lines.find((item) => item.itemId === line.itemId && item.confirmedQty > 0);
+        if (target) target.confirmedQty = Math.max(0, target.confirmedQty - Number(line.qty));
+      }
+      await q.query("UPDATE warehouse_tasks SET status = $1, payload = $2::jsonb WHERE id = $3", [
+        row.status === "cancelled" ? "cancelled" : "open",
+        JSON.stringify(payload),
+        raw.taskId,
+      ]);
+    }
+  }
+  if (raw.orderId) {
+    for (const line of lines) {
+      await q.query(
+        `UPDATE marketplace_order_lines SET shipped_qty = GREATEST(shipped_qty - $1, 0)
+         WHERE order_id = $2 AND item_id = $3 AND location_id = $4`,
+        [Number(line.qty), raw.orderId, line.itemId, line.locationId ?? ""],
+      );
+    }
+    await q.query("UPDATE marketplace_orders SET status = 'reserved' WHERE id = $1 AND status = 'shipped'", [raw.orderId]);
+  }
+  if (raw.supplyId) {
+    for (const line of lines) {
+      if (line.locationId) {
+        await q.query(
+          "UPDATE fbo_supply_lines SET shipped_qty = GREATEST(shipped_qty - $1, 0) WHERE supply_id = $2 AND item_id = $3 AND location_id = $4",
+          [Number(line.qty), raw.supplyId, line.itemId, line.locationId],
+        );
+      } else {
+        await q.query(
+          "UPDATE fbo_supply_lines SET shipped_qty = GREATEST(shipped_qty - $1, 0) WHERE supply_id = $2 AND item_id = $3",
+          [Number(line.qty), raw.supplyId, line.itemId],
+        );
+      }
+    }
+    await q.query("DELETE FROM fbo_supply_transfers WHERE supply_id = $1 AND document_id = $2", [raw.supplyId, documentId]);
+    await q.query("UPDATE fbo_supplies SET status = 'reserved' WHERE id = $1 AND status IN ('in_transit', 'received')", [raw.supplyId]);
+  }
 }
 
 export async function createFboSupply(
@@ -943,7 +1073,7 @@ export async function receiveFboSupply(q: Queryable, orgId: string, supplyId: st
   const row = supply.rows[0];
   if (!row) throw new HttpError(404, "Поставка не найдена");
   if (row.status !== "in_transit") throw new HttpError(400, "Поставка ещё не в пути");
-  const docs = await q.query<{ document_id: string }>("SELECT document_id FROM fbo_supply_transfers WHERE supply_id = $1", [
+  const docs = await q.query<{ document_id: string }>("SELECT t.document_id FROM fbo_supply_transfers t JOIN documents d ON d.id = t.document_id WHERE t.supply_id = $1 AND d.status = 'in_transit'", [
     supplyId,
   ]);
   const transitId = await transitWarehouseId(q, orgId);
@@ -1003,6 +1133,7 @@ export async function shipToExternal(
     externalRef?: string;
     consumeReservation: boolean;
     responsibleUserId?: string | null;
+    extra?: Record<string, unknown>;
   },
 ) {
   const transit = await transitWarehouseId(q, orgId);
@@ -1014,10 +1145,11 @@ export async function shipToExternal(
     externalId: input.externalRef ?? null,
     responsibleUserId: input.responsibleUserId,
     payload: {
+      ...(input.extra ?? {}),
       toWarehouseId: input.toWarehouseId,
       transitWarehouseId: transit,
       externalRef: input.externalRef ?? null,
-      lines: input.lines.map((line) => ({ itemId: line.itemId, qty: line.qty })),
+      lines: input.lines.map((line) => ({ itemId: line.itemId, qty: line.qty, locationId: line.locationId, markingCodes: line.markingCodes ?? [] })),
     },
     command: {
       type: "transfer_ship",

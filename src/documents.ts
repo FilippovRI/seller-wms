@@ -13,6 +13,7 @@ import {
   ownLocation,
   receivingLocation,
   reverseLedger,
+  rollbackTaskShipment,
   warehouseTracksQuantity,
   transitWarehouseId,
 } from "./store.js";
@@ -716,7 +717,7 @@ export async function documentLinks(q: Queryable, orgId: string, id: string) {
 
 async function rewindMarks(q: Queryable, orgId: string, type: string, payload: GoodsPayload) {
   const incoming = type === "receipt" || type === "customer_return";
-  const outgoing = type === "sale" || type === "shipment" || type === "supplier_return";
+  const outgoing = type === "sale" || type === "shipment" || type === "supplier_return" || type === "transfer";
   if (!incoming && !outgoing) return;
   const codes = payload.marks.length
     ? payload.marks.map((mark) => ({ itemId: mark.itemId, code: mark.code }))
@@ -754,12 +755,20 @@ export async function unpostDocument(q: Queryable, orgId: string, id: string) {
     [orgId, id],
   );
   if (reserved.rows.length) throw new HttpError(400, "Нельзя распровести: по документу ещё висит заказ площадки");
-  const tasks = await q.query<{ status: string }>(
-    "SELECT status FROM warehouse_tasks WHERE organization_id = $1 AND document_id = $2",
-    [orgId, id],
+  const raw = asJson<{ taskId?: string; orderId?: string; supplyId?: string; lines?: Array<{ itemId: string; qty: number; locationId?: string | null }> }>(
+    (await q.query<{ payload: unknown }>("SELECT payload FROM documents WHERE organization_id = $1 AND id = $2", [orgId, id])).rows[0]?.payload,
   );
-  if (tasks.rows.some((task) => task.status === "done")) {
-    throw new HttpError(400, "Нельзя распровести: задание склада по этому документу уже выполнено");
+  const fromTask = Boolean(raw.taskId) && ["sale", "shipment", "transfer", "inventory"].includes(current.type);
+  const tasks = await q.query<{ id: string }>("SELECT id FROM warehouse_tasks WHERE organization_id = $1 AND document_id = $2", [orgId, id]);
+  for (const task of tasks.rows) {
+    const placements = await q.query<{ id: string }>(
+      "SELECT id FROM documents WHERE organization_id = $1 AND type = 'placement' AND payload->>'taskId' = $2 ORDER BY number DESC",
+      [orgId, task.id],
+    );
+    for (const row of placements.rows) {
+      await reverseLedger(q, orgId, row.id);
+      await q.query("DELETE FROM documents WHERE organization_id = $1 AND id = $2", [orgId, row.id]);
+    }
   }
   if (current.type === "transfer" && current.status === "received") {
     const receives = await q.query<{ id: string; payload: unknown }>(
@@ -775,8 +784,13 @@ export async function unpostDocument(q: Queryable, orgId: string, id: string) {
   }
   await rewindMarks(q, orgId, current.type, current.payload);
   await reverseLedger(q, orgId, current.id);
+  if (fromTask) {
+    if (current.type !== "inventory") await rollbackTaskShipment(q, orgId, id, raw);
+    await q.query("DELETE FROM documents WHERE organization_id = $1 AND id = $2", [orgId, id]);
+    return { ...current, status: "deleted", deleted: true };
+  }
   await q.query(
-    "UPDATE warehouse_tasks SET status = 'cancelled' WHERE organization_id = $1 AND document_id = $2 AND status = 'open'",
+    "UPDATE warehouse_tasks SET status = 'cancelled' WHERE organization_id = $1 AND document_id = $2 AND status <> 'cancelled'",
     [orgId, id],
   );
   await q.query("UPDATE documents SET status = 'draft' WHERE organization_id = $1 AND id = $2", [orgId, id]);

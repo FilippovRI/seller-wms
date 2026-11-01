@@ -719,7 +719,10 @@ export function MarketPage() {
           {supplies.data?.supplies.filter((supply) => matches(marketQuery, [supply.platform, supply.status])).map((supply) => (
             <tr key={supply.id}>
               <td>{supply.platform}</td><td>{supply.status}</td>
-              <td>{supply.status === "in_transit" ? <button onClick={() => void run(async () => { await api(`/api/fbo-supplies/${supply.id}/receive`, { method: "POST" }); await supplies.reload(); })}>Площадка приняла</button> : null}</td>
+              <td>{supply.status === "in_transit" ? <button onClick={() => void run(async () => { await api(`/api/fbo-supplies/${supply.id}/receive`, { method: "POST" }); await supplies.reload(); })}>Площадка приняла</button> : null}{supply.status === "reserved" ? <>
+                <button onClick={() => void run(async () => { await api(`/api/fbo-supplies/${supply.id}/ship`, { method: "POST" }); await supplies.reload(); })}>{"\u041e\u0442\u0433\u0440\u0443\u0437\u0438\u0442\u044c"}</button>
+                <button className="ghost" onClick={() => void run(async () => { await api(`/api/fbo-supplies/${supply.id}/cancel`, { method: "POST" }); await supplies.reload(); })}>{"\u041e\u0442\u043c\u0435\u043d\u0438\u0442\u044c"}</button>
+              </> : null}</td>
             </tr>
           ))}
         </tbody>

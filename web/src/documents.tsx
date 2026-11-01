@@ -348,8 +348,8 @@ export function DocumentsPage() {
     if (!editing?.id) return;
     try {
       setError("");
-      const fresh = await api<GoodsDoc>(`/api/documents/${editing.id}/unpost`, { method: "POST" });
-      setEditing(toEditor(fresh));
+      const fresh = await api<GoodsDoc & { deleted?: boolean }>(`/api/documents/${editing.id}/unpost`, { method: "POST" });
+      setEditing(fresh.deleted ? null : toEditor(fresh));
       setLinks(null);
       await docs.reload();
     } catch (reason) {
