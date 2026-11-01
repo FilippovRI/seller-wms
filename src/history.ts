@@ -16,7 +16,7 @@ function readJson<T>(f: string, d: T): T { try { return existsSync(f) ? JSON.par
 function save(f: string, v: unknown) { mkdirSync(DIR, { recursive: true }); writeFileSync(f, JSON.stringify(v)); }
 
 export const jobs: Record<string, { running: boolean; progress: string; error: string; at: string }> = {};
-function start(name: string, fn: (p: (s: string) => void) => Promise<string>) {
+export function start(name: string, fn: (p: (s: string) => void) => Promise<string>) {
   if (jobs[name]?.running) throw new HttpError(409, "Уже идёт загрузка");
   const j: { running: boolean; progress: string; error: string; at: string } = (jobs[name] = { running: true, progress: "старт", error: "", at: new Date().toISOString() });
   fn((s) => { j.progress = s; }).then((s) => { j.progress = s; }).catch((e) => { j.error = e instanceof Error ? e.message : String(e); }).finally(() => { j.running = false; j.at = new Date().toISOString(); });
@@ -24,7 +24,7 @@ function start(name: string, fn: (p: (s: string) => void) => Promise<string>) {
 }
 
 /** Запрос к WB, ждущий своей очереди: лимитер сам решает, когда можно слать. */
-async function wb(url: string, token: string, body?: unknown) {
+export async function wb(url: string, token: string, body?: unknown) {
   let netFails = 0;
   for (let i = 0; i < 200; i++) {
     try { const r = await wbRequest(url, { method: body ? "POST" : "GET", token, body }); netFails = 0; return r; }
@@ -41,7 +41,7 @@ async function wb(url: string, token: string, body?: unknown) {
   throw new HttpError(429, "WB: too many retries");
 }
 
-async function wbToken(q: Queryable, orgId: string) {
+export async function wbToken(q: Queryable, orgId: string) {
   const r = await q.query<{ wb_token: string; wb_finance_token: string }>("SELECT wb_token, wb_finance_token FROM companies WHERE organization_id = $1 AND (wb_token <> '' OR wb_finance_token <> '')", [orgId]);
   const t = r.rows[0]?.wb_finance_token || r.rows[0]?.wb_token;
   if (!t) throw new HttpError(400, "Не задан токен WB в организации");

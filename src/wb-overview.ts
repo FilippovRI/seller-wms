@@ -4,6 +4,7 @@ import { HttpError } from "./http.js";
 import { wbRequest } from "./connectors/wb-limiter.js";
 import { wbCards } from "./wb-cards.js";
 import { ffSnapshot } from "./ff-celicom.js";
+import { wbSales } from "./wb-daily.js";
 
 import type { Queryable } from "./db.js";
 type Row = Record<string, unknown>;
@@ -132,5 +133,15 @@ export function salesByDay() {
     m[date] = (m[date] ?? 0) + sign * qty;
     if (date > maxDate) maxDate = date;
   }
-  return { sales: out, salesAt: rr.at ?? null, salesTo: maxDate || null };
+  // после отчёта реализации — продажи/возвраты из statistics
+  const st = wbSales();
+  let stTo = maxDate;
+  for (const x of st.rows) {
+    const date = str(x.date).slice(0, 10);
+    if (!x.nmId || date <= maxDate || date < min) continue;
+    const m = (out[x.nmId] ??= {});
+    m[date] = (m[date] ?? 0) + (x.isReturn ? -1 : 1);
+    if (date > stTo) stTo = date;
+  }
+  return { sales: out, salesAt: st.at ?? rr.at ?? null, salesTo: stTo || null };
 }

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { wbLimitsStatus } from "./connectors/wb-limiter.js";
 import { overview, syncWbStocks } from "./wb-overview.js";
 import { syncWbCards } from "./wb-cards.js";
+import { scheduleWbDaily, startWbDaily, wbDailyState } from "./wb-daily.js";
 import { history, startFfShipments, startWbSupplies, startWbRealization } from "./history.js";
 import { ffConfig, setFfConfig, syncFfStocks } from "./ff-celicom.js";
 import Fastify, { type FastifyInstance } from "fastify";
@@ -1013,7 +1014,9 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
 
   app.get("/api/wb/limits", async () => ({ categories: wbLimitsStatus() }));
   app.post("/api/wb/stocks/sync", async () => db.tx(async (q) => syncWbStocks(q, orgId)));
-  app.get("/api/history", async () => history());
+  const runWbDaily = () => db.tx(async (q) => startWbDaily(q, orgId, () => db.tx(async (q2) => syncWbStocks(q2, orgId))));
+  app.get("/api/history", async () => ({ ...history(), daily: wbDailyState() }));
+  app.post("/api/history/wb-daily", async () => { await runWbDaily(); return { ok: true }; });
   app.post("/api/history/ff-shipments", async () => { startFfShipments(); return { ok: true }; });
   app.post("/api/history/wb-supplies", async () => { await db.tx(async (q) => startWbSupplies(q, orgId)); return { ok: true }; });
   app.post("/api/history/wb-realization", async () => { await db.tx(async (q) => startWbRealization(q, orgId)); return { ok: true }; });
@@ -1118,6 +1121,7 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
     return { id, status };
   });
 
+  if (!process.env.VITEST) { const timer = scheduleWbDaily(runWbDaily); app.addHook("onClose", async () => clearInterval(timer)); }
   return app;
 }
 

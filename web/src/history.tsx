@@ -55,7 +55,8 @@ export function HistoryPage() {
         rows={ff.map((r) => [d(r.date), d(r.shipped), String(r.wbWarehouse), String(r.wbSupplyId), String(r.status), Number(r.boxes), Number(r.qty)])} />
 
       <h2>Отчёты о реализации</h2>
-      <button onClick={() => run("/api/history/wb-realization")}>Загрузить отчёты WB о реализации</button> <small>{job("rr")}</small>
+      <button onClick={() => run("/api/history/wb-daily")}>Заказы, продажи и остатки WB (ежедневно 06:00 МСК)</button> <small>{job("daily")}</small><br />
+<button onClick={() => run("/api/history/wb-realization")}>Загрузить отчёты WB о реализации</button> <small>{job("rr")}</small>
       <Table head={["Период", "Отчёт", "Продажи, шт", "Возвраты, шт", "К перечислению", "Логистика", "Хранение", "Штрафы", "Удержания", "Приёмка", "Итого"]}
         total={["Итого", weeks.length + " отч.", ...["sales", "returns", "pay", "delivery", "storage", "penalty", "deduction", "acceptance", "total"].map((k) => tot(weeks, k))]}
         rows={weeks.map((r) => [d(r.from) + " – " + d(r.to), String(r.report), Number(r.sales), Number(r.returns), Number(r.pay), Number(r.delivery), Number(r.storage), Number(r.penalty), Number(r.deduction), Number(r.acceptance), Number(r.total)])} />
