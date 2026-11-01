@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "./api";
 import { fmtDate } from "./fmt";
 
-type R = { itemId: string; sku: string; name: string; sentDocs: number; sentManual: number; ffAccepted: number; ffPlan: number; ffShipped: number; wbAccepted: number; diffAccept: number; diffWb: number; note: string };
+type R = { itemId: string; sku: string; name: string; sentDocs: number; sentManual: number; ffAccepted: number; ffPlan: number; ffShipped: number; wbAccepted: number; diffAccept: number; diffWb: number; note: string; ffTransfers: number; ffReturns: number; pickup: number; ffStock: number; realReceipts: number; identity: number; manualMonths: Record<string, number>; ffMonths: Record<string, number> };
 type S = { ffId: number; date: string; wbSupplyId: string; wbWarehouse: string; ffStatus: string; found: boolean; wbStatus: string; ffQty: number; wbQty: number; diff: number; lines: { sku: string; barcode: string; ff: number; wb: number }[] };
 const n = (v: number) => (Number.isFinite(v) ? v.toLocaleString("ru-RU") : "—");
 const d = (v: number) => <b style={{ color: v === 0 ? "inherit" : v < 0 ? "#c62828" : "#2e7d32" }}>{v > 0 ? "+" : ""}{n(v)}</b>;
@@ -28,6 +28,19 @@ export function FfReconcilePage() {
             <td>{r.sku}</td><td>{r.name}</td><td>{n(r.sentDocs)}</td><td>{n(r.sentManual)}</td><td>{n(r.ffPlan)}</td><td>{n(r.ffAccepted)}</td><td>{d(r.diffAccept)}</td>
             <td>{n(r.ffShipped)}</td><td>{n(r.wbAccepted)}</td><td>{d(r.diffWb)}</td><td>{r.note}</td>
           </tr>))}</tbody>
+      </table>
+      <h3>Баланс ФФ по товарам</h3>
+      <p>Приёмки ФФ включают повторное оприходование при внутренних перемещениях ФБО→ФБС, поэтому «реально принято» = принято − перемещения. Невязка = принято − перемещения − возвраты − отгружено на WB − самовывоз − остаток ФФ сейчас (должна быть около 0).</p>
+      <table className="table">
+        <thead><tr><th>Артикул</th><th>Ручной учёт: поступления</th><th>ФФ принял</th><th>Перемещения ФФ</th><th>Реально принято</th><th>Разница с ручным</th><th>На WB</th><th>Самовывоз</th><th>Возвраты</th><th>Остаток ФФ</th><th>Невязка</th><th>По месяцам: ручной / ФФ</th></tr></thead>
+        <tbody>{data.rows.filter((r) => r.sentManual || r.ffAccepted).map((r) => {
+          const months = [...new Set([...Object.keys(r.ffMonths)])].sort();
+          return (
+          <tr key={r.itemId}>
+            <td>{r.sku}</td><td>{n(r.sentManual)}</td><td>{n(r.ffAccepted)}</td><td>{n(r.ffTransfers)}</td><td>{n(r.realReceipts)}</td><td>{d(r.realReceipts - r.sentManual)}</td>
+            <td>{n(r.ffShipped)}</td><td>{n(r.pickup)}</td><td>{n(r.ffReturns)}</td><td>{n(r.ffStock)}</td><td>{d(r.identity)}</td>
+            <td style={{ fontSize: 12 }}>{Object.entries(r.manualMonths).map(([k, v]) => <div key={k}>ручн. {k}: {n(v)}</div>)}{months.map((k) => <div key={k}>ФФ {k.slice(5)}.{k.slice(0, 4)}: {n(r.ffMonths[k])}</div>)}</td>
+          </tr>); })}</tbody>
       </table>
       <h3>ФФ отгрузил на WB ↔ WB принял (по поставкам)</h3>
       <label><input type="checkbox" checked={onlyDiff} onChange={(e) => setOnlyDiff(e.target.checked)} /> только с расхождениями</label>
