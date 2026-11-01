@@ -20,6 +20,25 @@ function Table({ head, rows, total }: { head: string[]; rows: (string | number)[
   );
 }
 
+function BackupBox() {
+  const b = useData<{ last: { at: string; name: string; error: string } | null; list: string[] }>("/api/backup");
+  const [busy, setBusy] = useState(false);
+  const [m, setM] = useState("");
+  async function go() {
+    setBusy(true); setM("");
+    try { await api("/api/backup", { method: "POST", body: "{}" }); setM("\u0413\u043e\u0442\u043e\u0432\u043e"); b.reload(); } catch (e) { setM(e instanceof Error ? e.message : "\u041e\u0448\u0438\u0431\u043a\u0430"); } finally { setBusy(false); }
+  }
+  const last = b.data?.last;
+  return (
+    <div style={{ margin: "8px 0", padding: 8, border: "1px solid #ddd", borderRadius: 6 }}>
+      <b>{"\u0420\u0435\u0437\u0435\u0440\u0432\u043d\u0430\u044f \u043a\u043e\u043f\u0438\u044f"}</b>{" (\u0431\u0430\u0437\u0430 \u0438 data/*.json, \u0435\u0436\u0435\u0434\u043d\u0435\u0432\u043d\u043e \u0432 03:00 \u041c\u0421\u041a, \u0445\u0440\u0430\u043d\u0438\u0442\u0441\u044f 14 \u043a\u043e\u043f\u0438\u0439): "}
+      {last ? (last.error ? "\u043e\u0448\u0438\u0431\u043a\u0430: " + last.error : "\u043f\u043e\u0441\u043b\u0435\u0434\u043d\u044f\u044f " + new Date(last.at).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" })) : "\u0435\u0449\u0451 \u043d\u0435 \u0434\u0435\u043b\u0430\u043b\u0430\u0441\u044c"}
+      {" \u00b7 \u043a\u043e\u043f\u0438\u0439: "}{b.data?.list.length ?? 0}{" "}
+      <button disabled={busy} onClick={go}>{busy ? "\u041a\u043e\u043f\u0438\u0440\u0443\u044e\u2026" : "\u0421\u0434\u0435\u043b\u0430\u0442\u044c \u043a\u043e\u043f\u0438\u044e \u0441\u0435\u0439\u0447\u0430\u0441"}</button> <small>{m}</small>
+    </div>
+  );
+}
+
 export function HistoryPage() {
   const h = useData<H>("/api/history");
   const [msg, setMsg] = useState("");
@@ -41,6 +60,7 @@ export function HistoryPage() {
       <h1>История отгрузок и отчёты WB</h1>
       <p style={{ color: "#888" }}>Загрузки идут в фоне и соблюдают лимиты WB, отчёты WB могут грузиться несколько минут. {msg}</p>
       <PeriodPicker value={p} onChange={setP} />
+      <BackupBox />
 
       <h2>Поставки WB</h2>
       <button onClick={() => run("/api/history/wb-supplies")}>Загрузить поставки WB</button> <small>{job("sup")}</small>
