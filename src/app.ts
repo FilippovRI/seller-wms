@@ -5,6 +5,7 @@ import { syncWbCards } from "./wb-cards.js";
 import { scheduleWbDaily, startWbDaily, wbDailyState } from "./wb-daily.js";
 import { addExpense, deleteExpense, money, setCostPrice } from "./money.js";
 import { ffReconcile, startFfIncomes } from "./ff-reconcile.js";
+import { importFfHistory } from "./ff-import.js";
 import { importCodes, marking, setStatus } from "./marking.js";
 import { history, startFfShipments, startWbSupplies, startWbRealization } from "./history.js";
 import { ffConfig, setFfConfig, syncFfStocks } from "./ff-celicom.js";
@@ -1021,6 +1022,7 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
   app.get("/api/history", async () => ({ ...history(), daily: wbDailyState() }));
   app.get("/api/ff-reconcile", async () => db.tx(async (q) => ffReconcile(q, orgId)));
   app.post("/api/history/ff-incomes", async () => startFfIncomes());
+  app.post("/api/ff-import", async (request) => db.tx(async (q) => importFfHistory(q, orgId, actor(request).id)));
   app.get("/api/marking", async (request) => db.tx(async (q) => marking(q, orgId, String(((request.query ?? {}) as { itemId?: string }).itemId ?? ""))));
   app.post("/api/marking/import", async (request) => db.tx(async (q) => importCodes(q, orgId, asObject(request.body))));
   app.post("/api/marking/status", async (request) => db.tx(async (q) => setStatus(q, orgId, asObject(request.body))));

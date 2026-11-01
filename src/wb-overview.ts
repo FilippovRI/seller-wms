@@ -108,7 +108,7 @@ export async function overview(q: Queryable, orgId: string) {
     const card = (r.itemId ? byItem.get(String(r.itemId)) : undefined) ?? Object.values(cards).find((c) => c.vendorCode && c.vendorCode === r.sku);
     if (card) { r.nmId = card.nmId; r.card = { nmId: card.nmId, photo: card.photo, photoBig: card.photoBig, brand: card.brand, subject: card.subject, title: card.title, vendorCode: card.vendorCode, dimensions: card.dimensions, sizes: card.sizes.map((s) => s.techSize || s.wbSize).filter(Boolean), characteristics: card.characteristics.slice(0, 12) }; if (!r.itemId) r.name = card.title || r.name; }
     if (snap && r.itemId && num(r.fboBook) !== num(r.wb)) r.flags.push("учёт FBO ≠ WB: " + (num(r.wb) - num(r.fboBook)));
-    r.total = num(r.own) + num(r.fulfillment) + num(r.ffApi) + num(r.transit) + num(r.wb) + num(r.toClient) + num(r.fromClient);
+    r.total = num(r.own) + (ff ? num(r.ffApi) : num(r.fulfillment)) + num(r.transit) + num(r.wb) + num(r.toClient) + num(r.fromClient);
     const mq = r.itemId ? manual.get(String(r.itemId)) : undefined;
     if (mq !== undefined) { r.manual = mq; r.manualDiff = num(r.total) - mq; }
     return r;

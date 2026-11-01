@@ -14,12 +14,13 @@ export function FfReconcilePage() {
   const load = () => api<{ incomesAt: string; rows: R[]; supplies: S[] }>("/api/ff-reconcile").then(setData).catch((e) => setErr(String(e.message ?? e)));
   useEffect(() => { load(); }, []);
   const refresh = () => api("/api/history/ff-incomes", { method: "POST" }).then(() => setErr("Загрузка приёмок ФФ запущена — обновите страницу через минуту")).catch((e) => setErr(String(e.message ?? e)));
+  const imp = () => { if (confirm("\u041f\u0440\u043e\u0432\u0435\u0441\u0442\u0438 \u0438\u0441\u0442\u043e\u0440\u0438\u044e \u0424\u0424 \u0432 \u0443\u0447\u0451\u0442? \u041f\u043e\u0432\u0442\u043e\u0440\u043d\u044b\u0439 \u0437\u0430\u043f\u0443\u0441\u043a \u0434\u043e\u0431\u0430\u0432\u0438\u0442 \u0442\u043e\u043b\u044c\u043a\u043e \u043d\u043e\u0432\u044b\u0435 \u0434\u043e\u043a\u0443\u043c\u0435\u043d\u0442\u044b.")) api<{ created: number; skipped: number; compare: { diff: number }[] }>("/api/ff-import", { method: "POST" }).then((r) => setErr(`\u0421\u043e\u0437\u0434\u0430\u043d\u043e ${r.created}, \u0443\u0436\u0435 \u0431\u044b\u043b\u043e ${r.skipped}, \u0440\u0430\u0441\u0445\u043e\u0436\u0434\u0435\u043d\u0438\u0439 \u0441 API: ${r.compare.filter((c) => c.diff).length}`)).catch((e) => setErr(String(e.message ?? e))); };
   if (!data) return <div>{err || "Загрузка…"}</div>;
   const sup = onlyDiff ? data.supplies.filter((s) => s.diff !== 0 || !s.found) : data.supplies;
   return (
     <div>
       <h2>Сверка с фулфилментом</h2>
-      <p>Приёмки ФФ загружены: {data.incomesAt ? fmtDate(data.incomesAt) : "нет"} <button onClick={refresh}>Загрузить приёмки ФФ</button> {err}</p>
+      <p>Приёмки ФФ загружены: {data.incomesAt ? fmtDate(data.incomesAt) : "нет"} <button onClick={imp}>{"\u041f\u0440\u043e\u0432\u0435\u0441\u0442\u0438 \u0432 \u0443\u0447\u0451\u0442"}</button> <button onClick={refresh}>Загрузить приёмки ФФ</button> {err}</p>
       <h3>Мы отправили на ФФ ↔ ФФ принял</h3>
       <table className="table">
         <thead><tr><th>Артикул</th><th>Наименование</th><th>Отправлено (документы)</th><th>Отправлено (ручной учёт)</th><th>ФФ план</th><th>ФФ принял</th><th>Расхождение</th><th>ФФ отгрузил на WB</th><th>WB принял</th><th>Расхождение</th><th></th></tr></thead>
