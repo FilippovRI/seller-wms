@@ -132,7 +132,8 @@ const sum = (k: keyof Row) => rows.reduce((a, r) => a + (Number(r[k]) || 0), 0);
                       </div>
                     ) : null}
                     {r.byWarehouse.length ? <div>Учёт: {r.byWarehouse.map((w) => w.name + ": " + w.qty).join(", ")}</div> : null}
-                    {r.byWb.length ? <div>Склады WB: {r.byWb.map((w) => w.name + ": " + w.qty).join(", ")}</div> : null}
+                    {r.byWb.length ? <details open={r.byWb.length <= 6} style={{ marginTop: 4 }}><summary>Склады WB: {r.byWb.length}, всего {fmtN(r.byWb.reduce((a, w) => a + (Number(w.qty) || 0), 0))} шт.</summary><table style={{ width: "auto", fontSize: 12 }}><tbody>{[...r.byWb].sort((a, b) => b.qty - a.qty).map((w) => <tr key={w.name}><td>{w.name}</td><td style={{ textAlign: "right" }}>{fmtN(w.qty)}</td></tr>)}</tbody></table></details> : null}
+                    {false && r.byWb.length ? <div>Склады WB: {r.byWb.map((w) => w.name + ": " + w.qty).join(", ")}</div> : null}
                   </td></tr>
                 ) : null}
               </Fragment>
