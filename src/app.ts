@@ -1,0 +1,1160 @@
+import { randomUUID } from "node:crypto";
+import Fastify, { type FastifyInstance } from "fastify";
+import cors from "@fastify/cors";
+import { fbsAvailable, StockError } from "./domain/stock.js";
+import type { Db } from "./db.js";
+import { migrate, type Queryable } from "./db.js";
+import { asJson, asObject, HttpError, requiredInt, requiredString } from "./http.js";
+import {
+  addItemBarcode,
+  addMarketplaceProduct,
+  addSupplierProduct,
+  createItem,
+  listItems,
+  removeItemBarcode,
+  scanBarcodes,
+} from "./catalog.js";
+import { listCompanies, pingCompanyToken, readParty, saveCompany, setPrimaryCompany, type CompanyKind } from "./companies.js";
+import { addTelegramChat, deleteTelegramChat, notificationSettings, notifyDocument, notifyOrders, saveNotificationSettings, sendNotificationTest, syncTelegramChats, updateTelegramChat } from "./notify.js";
+import { listEmployees, removeEmployee, saveEmployee } from "./staff.js";
+import { createDraft, deleteDocument, deriveDraft, documentLinks, getDocument, listDocuments, postDraft, unpostDocument, updateDraft } from "./documents.js";
+import { deleteCompany, deleteCustomer, deleteItem, deleteLocation, deleteSupplier, deleteWarehouse } from "./integrity.js";
+import { APP_VERSION } from "./version.js";
+import { partyStatement } from "./reports.js";
+import { searchCatalog } from "./search.js";
+import { ensureUsers, seedIfEmpty } from "./seed.js";
+import {
+  assertOwnFulfillment,
+  closeSession,
+  deny,
+  fulfillmentUserByToken,
+  hashPassword,
+  maskSecret,
+  openSession,
+  readCookie,
+  sessionCookie,
+  userByToken,
+  verifyPassword,
+  type SessionUser,
+} from "./auth.js";
+import {
+  accountById,
+  cancelOrder,
+  confirmTask,
+  createFboSupply,
+  createReceiptTask,
+  createTask,
+  importAccountOrders,
+  loadState,
+  ownItem,
+  ownLocation,
+  pushAccountStock,
+  receiveFboSupply,
+  receiveTransfer,
+  receivingLocation,
+  saveDocument,
+  warehouseTracksQuantity,
+  shipOrderFromWeb,
+  shipToExternal,
+} from "./store.js";
+
+async function ensureOwnZoneCells(db: Db) {
+  const warehouses = await db.query<{ id: string }>("SELECT id FROM warehouses WHERE type = 'own'");
+  const zones = [
+    ["ПРИЕМ", "receiving"],
+    ["ОТГР", "shipping"],
+    ["СБОР", "assembly"],
+    ["ХРАН", "storage"],
+  ] as const;
+  for (const warehouse of warehouses.rows) {
+    const existing = await db.query<{ kind: string }>("SELECT kind FROM locations WHERE warehouse_id = $1", [warehouse.id]);
+    const kinds = new Set(existing.rows.map((row) => row.kind));
+    const suffix = warehouse.id.slice(0, 8);
+    for (const [code, kind] of zones) {
+      if (kinds.has(kind)) continue;
+      await db.query(
+        "INSERT INTO locations (id, warehouse_id, code, barcode, kind) VALUES ($1, $2, $3, $4, $5)",
+        [randomUUID(), warehouse.id, code, `LOC-${kind.slice(0, 3).toUpperCase()}-${suffix}`, kind],
+      );
+    }
+  }
+}
+
+export async function buildApp(db: Db): Promise<FastifyInstance> {
+  await migrate(db);
+  await seedIfEmpty(db);
+  await ensureOwnZoneCells(db);
+  await ensureUsers(db);
+  const orgRow = await db.query<{ id: string }>("SELECT id FROM organizations ORDER BY name LIMIT 1");
+  const orgId = orgRow.rows[0]?.id;
+  if (!orgId) throw new Error("Организация не создана");
+
+  async function announce(value: unknown) {
+    try {
+      if (value && typeof value === "object" && "type" in value) await notifyDocument(db, orgId, value);
+    } catch (error) {
+      console.error(error);
+    }
+    return value;
+  }
+
+  const app = Fastify({ logger: false });
+  await app.register(cors, { origin: true, credentials: true });
+
+  app.setErrorHandler((error, request, reply) => {
+    if (error instanceof HttpError) return reply.code(error.status).send({ error: error.message });
+    if (error instanceof StockError) return reply.code(400).send({ error: error.message });
+    console.error(error);
+    const message = error instanceof Error ? error.message : "";
+    return reply.code(500).send({ error: message ? `Внутренняя ошибка: ${message}` : "Внутренняя ошибка" });
+  });
+
+  app.addHook("onRequest", async (request) => {
+    const path = request.url.split("?")[0] ?? "";
+    if (!path.startsWith("/api") || path === "/api/health" || path === "/api/login") return;
+    const cookie = readCookie(request.headers.cookie, "wms_session");
+    let user = cookie ? await userByToken(db, cookie) : null;
+    if (!user) {
+      const header = request.headers.authorization;
+      if (header?.startsWith("Bearer ")) user = await fulfillmentUserByToken(db, orgId, header.slice("Bearer ".length).trim());
+    }
+    if (!user || user.organizationId !== orgId) throw new HttpError(401, "Нужно войти");
+    (request as { user?: SessionUser }).user = user;
+    const reason = deny(user, request.method, path);
+    if (reason) throw new HttpError(403, reason);
+  });
+
+  app.get("/api/health", async () => ({ ok: true, version: APP_VERSION }));
+
+  app.post("/api/login", async (request, reply) => {
+    const body = asObject(request.body);
+    const login = requiredString(body.login, "Логин");
+    const password = requiredString(body.password, "Пароль");
+    const found = await db.query<{ id: string; password_hash: string }>(
+      "SELECT id, password_hash FROM users WHERE organization_id = $1 AND login = $2",
+      [orgId, login],
+    );
+    const row = found.rows[0];
+    if (!row || !verifyPassword(password, row.password_hash)) throw new HttpError(401, "Неверный логин или пароль");
+    const token = await openSession(db, row.id);
+    reply.header("set-cookie", sessionCookie(token));
+    return userByToken(db, token);
+  });
+
+  app.post("/api/logout", async (request, reply) => {
+    const token = readCookie(request.headers.cookie, "wms_session");
+    if (token) await closeSession(db, token);
+    reply.header("set-cookie", sessionCookie("", 0));
+    return { ok: true };
+  });
+
+  app.get("/api/session", async (request) => ({ user: (request as { user?: SessionUser }).user }));
+
+  app.post("/api/guide/complete", async (request) => {
+    const user = actor(request);
+    await db.query("UPDATE users SET guide_completed = true WHERE id = $1", [user.id]);
+    return { ok: true };
+  });
+
+  app.get("/api/search", async (request) => {
+    const text = String((request.query as { q?: string }).q ?? "");
+    return searchCatalog(db, orgId, text);
+  });
+
+  app.get("/api/reports/suppliers", async (request) => {
+    const query = request.query as { from?: string; to?: string };
+    return partyStatement(db, orgId, {
+      incoming: ["receipt"],
+      outgoing: ["supplier_return"],
+      party: "supplier",
+      from: query.from ?? "",
+      to: query.to ?? "",
+    });
+  });
+
+  app.get("/api/reports/shipments", async (request) => {
+    const query = request.query as { from?: string; to?: string };
+    return partyStatement(db, orgId, {
+      incoming: ["customer_return"],
+      outgoing: ["sale", "shipment"],
+      party: "customer",
+      from: query.from ?? "",
+      to: query.to ?? "",
+    });
+  });
+
+  app.get("/api/context", async () => {
+    const org = await db.query("SELECT id, name FROM organizations WHERE id = $1", [orgId]);
+    return { organization: org.rows[0] };
+  });
+
+  app.get("/api/items", async () => listItems(db, orgId));
+
+  app.post("/api/items", async (request) => {
+    const body = asObject(request.body);
+    const barcode = requiredString(body.barcode, "Штрихкод");
+    return db.tx((q) => createItem(q, orgId, {
+      sku: requiredString(body.sku, "SKU"),
+      name: requiredString(body.name, "Название"),
+      barcode,
+      barcodes: stringList(body.barcodes).filter((code) => code !== barcode),
+      requiresMarking: Boolean(body.requiresMarking),
+    }));
+  });
+
+  app.post("/api/items/:id/barcodes", async (request) => {
+    const itemId = (request.params as { id: string }).id;
+    const barcode = requiredString(asObject(request.body).barcode, "Штрихкод");
+    return db.tx((q) => addItemBarcode(q, orgId, itemId, barcode));
+  });
+
+  app.delete("/api/items/:id", async (request) => {
+    const id = (request.params as { id: string }).id;
+    return db.tx((q) => deleteItem(q, orgId, id));
+  });
+
+  app.post("/api/items/:id/barcodes/remove", async (request) => {
+    const itemId = (request.params as { id: string }).id;
+    const barcode = requiredString(asObject(request.body).barcode, "Штрихкод");
+    return db.tx((q) => removeItemBarcode(q, orgId, itemId, barcode));
+  });
+
+  app.post("/api/supplier-products", async (request) => {
+    const body = asObject(request.body);
+    return db.tx((q) => addSupplierProduct(q, orgId, {
+      supplierId: requiredString(body.supplierId, "Поставщик"),
+      itemId: requiredString(body.itemId, "Номенклатура"),
+      sku: requiredString(body.sku, "Артикул поставщика"),
+      name: requiredString(body.name, "Название поставщика"),
+      barcode: typeof body.barcode === "string" ? body.barcode.trim() : "",
+    }));
+  });
+
+  app.post("/api/marketplace-products", async (request) => {
+    const body = asObject(request.body);
+    return db.tx((q) => addMarketplaceProduct(q, orgId, {
+      platform: requiredString(body.platform, "Площадка"),
+      itemId: requiredString(body.itemId, "Номенклатура"),
+      article: requiredString(body.article, "Артикул"),
+      title: typeof body.title === "string" ? body.title.trim() : "",
+      description: typeof body.description === "string" ? body.description.trim() : "",
+      barcode: typeof body.barcode === "string" ? body.barcode.trim() : "",
+    }));
+  });
+
+  app.get("/api/customers", async () => {
+    const rows = await db.query("SELECT id, name, kind, inn, kpp FROM customers WHERE organization_id = $1 ORDER BY name", [orgId]);
+    return { customers: rows.rows };
+  });
+
+  app.post("/api/customers", async (request) => {
+    const party = readParty(asObject(request.body), "Клиент");
+    const id = randomUUID();
+    await db.query(
+      "INSERT INTO customers (id, organization_id, name, kind, inn, kpp) VALUES ($1, $2, $3, $4, $5, $6)",
+      [id, orgId, party.name, party.kind, party.inn, party.kpp],
+    );
+    return { id, ...party };
+  });
+
+  app.patch("/api/customers/:id", async (request) => {
+    const id = (request.params as { id: string }).id;
+    const current = await db.query<{ name: string; kind: CompanyKind; inn: string; kpp: string }>(
+      "SELECT name, kind, inn, kpp FROM customers WHERE organization_id = $1 AND id = $2",
+      [orgId, id],
+    );
+    if (!current.rows[0]) throw new HttpError(404, "Клиент не найден");
+    const party = readParty(asObject(request.body), "Клиент", current.rows[0]);
+    await db.query(
+      "UPDATE customers SET name = $1, kind = $2, inn = $3, kpp = $4 WHERE organization_id = $5 AND id = $6",
+      [party.name, party.kind, party.inn, party.kpp, orgId, id],
+    );
+    return { id, ...party };
+  });
+
+  app.get("/api/companies", async () => listCompanies(db, orgId));
+
+  app.post("/api/companies", async (request) => {
+    const body = asObject(request.body);
+    return saveCompany(db, orgId, body);
+  });
+
+  app.patch("/api/companies/:id", async (request) => {
+    const id = (request.params as { id: string }).id;
+    return saveCompany(db, orgId, asObject(request.body), id);
+  });
+
+  app.delete("/api/companies/:id", async (request) => {
+    const id = (request.params as { id: string }).id;
+    return db.tx((q) => deleteCompany(q, orgId, id));
+  });
+
+  app.post("/api/companies/:id/primary", async (request) => {
+    const id = (request.params as { id: string }).id;
+    return db.tx((q) => setPrimaryCompany(q, orgId, id));
+  });
+
+  app.post("/api/companies/:id/ping", async (request) => {
+    const id = (request.params as { id: string }).id;
+    const slot = requiredString(asObject(request.body).slot, "Какой токен проверить");
+    if (slot !== "marketplace" && slot !== "finance") throw new HttpError(400, "Проверяется токен маркетплейса или финансов");
+    return pingCompanyToken(db, orgId, id, slot);
+  });
+
+  app.get("/api/suppliers", async () => {
+    const rows = await db.query("SELECT id, name, kind, inn, kpp FROM suppliers WHERE organization_id = $1 ORDER BY name", [orgId]);
+    return { suppliers: rows.rows };
+  });
+
+  app.post("/api/suppliers", async (request) => {
+    const party = readParty(asObject(request.body), "Поставщик");
+    const id = randomUUID();
+    await db.query(
+      "INSERT INTO suppliers (id, organization_id, name, kind, inn, kpp) VALUES ($1, $2, $3, $4, $5, $6)",
+      [id, orgId, party.name, party.kind, party.inn, party.kpp],
+    );
+    return { id, ...party };
+  });
+
+  app.patch("/api/suppliers/:id", async (request) => {
+    const id = (request.params as { id: string }).id;
+    const current = await db.query<{ name: string; kind: CompanyKind; inn: string; kpp: string }>(
+      "SELECT name, kind, inn, kpp FROM suppliers WHERE organization_id = $1 AND id = $2",
+      [orgId, id],
+    );
+    if (!current.rows[0]) throw new HttpError(404, "Поставщик не найден");
+    const party = readParty(asObject(request.body), "Поставщик", current.rows[0]);
+    await db.query(
+      "UPDATE suppliers SET name = $1, kind = $2, inn = $3, kpp = $4 WHERE organization_id = $5 AND id = $6",
+      [party.name, party.kind, party.inn, party.kpp, orgId, id],
+    );
+    return { id, ...party };
+  });
+
+  app.delete("/api/suppliers/:id", async (request) => {
+    const id = (request.params as { id: string }).id;
+    return db.tx((q) => deleteSupplier(q, orgId, id));
+  });
+
+  app.delete("/api/customers/:id", async (request) => {
+    const id = (request.params as { id: string }).id;
+    return db.tx((q) => deleteCustomer(q, orgId, id));
+  });
+
+  app.delete("/api/warehouses/:id", async (request) => {
+    const id = (request.params as { id: string }).id;
+    return db.tx((q) => deleteWarehouse(q, orgId, id));
+  });
+
+  app.delete("/api/locations/:id", async (request) => {
+    const id = (request.params as { id: string }).id;
+    return db.tx((q) => deleteLocation(q, orgId, id));
+  });
+
+  app.get("/api/warehouses", async (request) => {
+    const rows = await db.query(
+      "SELECT id, name, type, quantity_accounting FROM warehouses WHERE organization_id = $1 ORDER BY name",
+      [orgId],
+    );
+    const user = actor(request);
+    if (user.role === "fulfillment") return { warehouses: rows.rows.filter((row) => row.id === user.warehouseId) };
+    return { warehouses: rows.rows };
+  });
+
+  app.post("/api/warehouses", async (request) => {
+    const body = asObject(request.body);
+    const type = requiredString(body.type, "Тип склада");
+    if (type !== "own" && type !== "fulfillment") throw new HttpError(400, "Можно создать свой склад или фулфилмент");
+    const id = randomUUID();
+    await db.tx(async (q) => {
+      await q.query("INSERT INTO warehouses (id, organization_id, name, type) VALUES ($1, $2, $3, $4)", [
+        id,
+        orgId,
+        requiredString(body.name, "Название"),
+        type,
+      ]);
+      if (type === "own") {
+        const zones = [
+          ["ПРИЕМ", "receiving"],
+          ["ОТГР", "shipping"],
+          ["СБОР", "assembly"],
+          ["ХРАН", "storage"],
+        ] as const;
+        const suffix = id.slice(0, 8);
+        for (const [code, kind] of zones) {
+          await q.query(
+            "INSERT INTO locations (id, warehouse_id, code, barcode, kind) VALUES ($1, $2, $3, $4, $5)",
+            [randomUUID(), id, code, `LOC-${kind.slice(0, 3).toUpperCase()}-${suffix}`, kind],
+          );
+        }
+      }
+    });
+    return { id };
+  });
+
+  app.patch("/api/warehouses/:id", async (request) => {
+    const id = (request.params as { id: string }).id;
+    const body = asObject(request.body);
+    if (typeof body.quantityAccounting !== "boolean") throw new HttpError(400, "Укажите количественный учёт");
+    const found = await db.query<{ type: string }>("SELECT type FROM warehouses WHERE organization_id = $1 AND id = $2", [orgId, id]);
+    if (!found.rows[0]) throw new HttpError(404, "Склад не найден");
+    if (found.rows[0].type !== "own") throw new HttpError(400, "Количественный учёт настраивается на своём складе");
+    await db.query("UPDATE warehouses SET quantity_accounting = $1 WHERE organization_id = $2 AND id = $3", [
+      body.quantityAccounting,
+      orgId,
+      id,
+    ]);
+    return { id, quantityAccounting: body.quantityAccounting };
+  });
+
+  app.get("/api/locations", async (request) => {
+    const warehouseId = (request.query as { warehouseId?: string }).warehouseId;
+    const rows = warehouseId
+      ? await db.query("SELECT id, warehouse_id, code, barcode, kind FROM locations WHERE warehouse_id = $1 ORDER BY code", [warehouseId])
+      : await db.query(
+          `SELECT l.id, l.warehouse_id, l.code, l.barcode, l.kind
+           FROM locations l JOIN warehouses w ON w.id = l.warehouse_id
+           WHERE w.organization_id = $1 ORDER BY l.code`,
+          [orgId],
+        );
+    return { locations: rows.rows };
+  });
+
+  app.post("/api/locations", async (request) => {
+    const body = asObject(request.body);
+    const warehouseId = requiredString(body.warehouseId, "Склад");
+    const warehouse = await db.query("SELECT id, type FROM warehouses WHERE organization_id = $1 AND id = $2", [orgId, warehouseId]);
+    if (!warehouse.rows[0]) throw new HttpError(404, "Склад не найден");
+    if (warehouse.rows[0].type !== "own") throw new HttpError(400, "Ячейки есть только на своём складе");
+    const id = randomUUID();
+    const kind = requiredString(body.kind, "Тип ячейки");
+    if (!["receiving", "storage", "shipping", "assembly"].includes(kind)) throw new HttpError(400, "Неизвестный тип ячейки");
+    await db.query("INSERT INTO locations (id, warehouse_id, code, barcode, kind) VALUES ($1, $2, $3, $4, $5)", [
+      id,
+      warehouseId,
+      requiredString(body.code, "Код"),
+      requiredString(body.barcode, "Штрихкод"),
+      kind,
+    ]);
+    return { id };
+  });
+
+  app.get("/api/balances", async (request) => {
+    const state = await loadState(db, orgId, false);
+    const items = await db.query<{ id: string; sku: string; name: string }>("SELECT id, sku, name FROM items WHERE organization_id = $1", [orgId]);
+    const warehouses = await db.query<{ id: string; name: string; type: string }>("SELECT id, name, type FROM warehouses WHERE organization_id = $1", [orgId]);
+    const locations = await db.query<{ id: string; code: string }>(
+      `SELECT l.id, l.code FROM locations l JOIN warehouses w ON w.id = l.warehouse_id WHERE w.organization_id = $1`,
+      [orgId],
+    );
+    const itemName = new Map(items.rows.map((item) => [item.id, item]));
+    const warehouseName = new Map(warehouses.rows.map((warehouse) => [warehouse.id, warehouse]));
+    const locationName = new Map(locations.rows.map((location) => [location.id, location.code]));
+    const rows = state.balances
+      .filter((balance) => balance.onHand !== 0 || balance.reserved !== 0 || balance.defect !== 0)
+      .map((balance) => {
+        const item = itemName.get(balance.itemId);
+        const warehouse = warehouseName.get(balance.warehouseId);
+        return {
+          ...balance,
+          sku: item?.sku ?? "",
+          itemName: item?.name ?? "",
+          warehouseName: warehouse?.name ?? "",
+          warehouseType: warehouse?.type ?? "",
+          locationCode: balance.locationId ? locationName.get(balance.locationId) ?? "" : "",
+          available: balance.onHand - balance.reserved - balance.defect,
+        };
+      });
+    const fbs = items.rows.map((item) => ({ itemId: item.id, sku: item.sku, itemName: item.name, available: fbsAvailable(state, item.id) }));
+    const user = actor(request);
+    if (user.role === "fulfillment") {
+      return { rows: rows.filter((row) => row.warehouseId === user.warehouseId), fbs: [] };
+    }
+    return { rows, fbs };
+  });
+
+  app.get("/api/documents", async (request) => {
+    const type = (request.query as { type?: string }).type;
+    const listed = await listDocuments(db, orgId, type || undefined);
+    const user = actor(request);
+    if (user.role !== "fulfillment") return listed;
+    return {
+      documents: listed.documents.filter((doc) => doc.payload.toWarehouseId === user.warehouseId),
+    };
+  });
+
+  app.post("/api/documents", async (request) => {
+    const body = asObject(request.body);
+    const basisId = typeof body.basisDocumentId === "string" && body.basisDocumentId ? body.basisDocumentId : null;
+    if (basisId) await getDocument(db, orgId, basisId);
+    return db.tx((q) => createDraft(q, orgId, requiredString(body.type, "Журнал"), body, actor(request).id, basisId));
+  });
+
+  app.get("/api/documents/:id", async (request) => {
+    const doc = await getDocument(db, orgId, (request.params as { id: string }).id);
+    const user = actor(request);
+    if (user.role === "fulfillment" && doc.payload.toWarehouseId !== user.warehouseId) {
+      throw new HttpError(403, "Чужой документ");
+    }
+    return doc;
+  });
+
+  app.patch("/api/documents/:id", async (request) => {
+    const id = (request.params as { id: string }).id;
+    return db.tx((q) => updateDraft(q, orgId, id, asObject(request.body)));
+  });
+
+  app.post("/api/documents/:id/post", async (request) => {
+    const id = (request.params as { id: string }).id;
+    return announce(await db.tx((q) => postDraft(q, orgId, id)));
+  });
+
+  app.post("/api/documents/:id/unpost", async (request) => {
+    const id = (request.params as { id: string }).id;
+    return db.tx((q) => unpostDocument(q, orgId, id));
+  });
+
+  app.get("/api/documents/:id/links", async (request) => {
+    const id = (request.params as { id: string }).id;
+    return documentLinks(db, orgId, id);
+  });
+
+  app.delete("/api/documents/:id", async (request) => {
+    const id = (request.params as { id: string }).id;
+    return db.tx((q) => deleteDocument(q, orgId, id));
+  });
+
+  app.post("/api/documents/:id/derive", async (request) => {
+    const id = (request.params as { id: string }).id;
+    return db.tx((q) => deriveDraft(q, orgId, id, actor(request).id));
+  });
+
+  app.post("/api/documents/receipt", async (request) => {
+    const body = asObject(request.body);
+    const warehouseId = requiredString(body.warehouseId, "Склад");
+    const lines = arrayOf(body.lines);
+    const saved = await db.tx(async (q) => {
+      const receiving = await receivingLocation(q, warehouseId);
+      const tracked = await warehouseTracksQuantity(q, warehouseId);
+      const commandLines = [];
+      const taskSpecs = [];
+      for (const raw of lines) {
+        const line = asObject(raw);
+        const item = await ownItem(q, orgId, requiredString(line.itemId, "Товар"));
+        const qty = requiredInt(line.qty, "Количество", true);
+        const defectQty = line.defectQty === undefined ? 0 : requiredInt(line.defectQty, "Брак", true);
+        const markingCodes = stringList(line.markingCodes);
+        if (item.requires_marking && markingCodes.length !== qty + defectQty) {
+          throw new HttpError(400, "Для маркированного товара нужен код на каждую штуку");
+        }
+        commandLines.push({ itemId: item.id, qty, defectQty, markingCodes: item.requires_marking ? markingCodes : undefined });
+        const target = typeof line.targetLocationId === "string" && line.targetLocationId
+          ? await ownLocation(q, line.targetLocationId, warehouseId)
+          : null;
+        taskSpecs.push({
+          item,
+          qty: qty + defectQty,
+          barcodes: await scanBarcodes(q, item.id, item.barcode),
+          target: target ? { id: target.id, barcode: target.barcode } : null,
+        });
+      }
+      const saved = await saveDocument(q, orgId, {
+        type: "receipt",
+        status: "posted",
+        responsibleUserId: actor(request).id,
+        payload: { supplierId: body.supplierId ?? null, warehouseId, lines: commandLines },
+        command: tracked ? { type: "receipt", warehouseId, locationId: receiving.id, lines: commandLines } : null,
+      });
+      const taskId = taskSpecs.length ? await createReceiptTask(q, orgId, saved.id, receiving, tracked, taskSpecs) : null;
+      return { ...saved, taskId };
+    });
+    return announce(saved);
+  });
+
+  app.post("/api/documents/placement", async (request) => {
+    const body = asObject(request.body);
+    const warehouseId = requiredString(body.warehouseId, "Склад");
+    const lines = arrayOf(body.lines).map((raw) => {
+      const line = asObject(raw);
+      return {
+        itemId: requiredString(line.itemId, "Товар"),
+        fromLocationId: requiredString(line.fromLocationId, "Откуда"),
+        toLocationId: requiredString(line.toLocationId, "Куда"),
+        qty: requiredInt(line.qty, "Количество"),
+      };
+    });
+    return db.tx(async (q) => {
+      for (const line of lines) {
+        await ownLocation(q, line.fromLocationId, warehouseId);
+        await ownLocation(q, line.toLocationId, warehouseId);
+      }
+      return saveDocument(q, orgId, {
+        type: "placement",
+        status: "posted",
+        responsibleUserId: actor(request).id,
+        payload: { warehouseId, lines },
+        command: { type: "placement", warehouseId, lines },
+      });
+    });
+  });
+
+  app.post("/api/documents/transfer", async (request) => {
+    const body = asObject(request.body);
+    const fromWarehouseId = requiredString(body.fromWarehouseId, "Склад отправления");
+    const toWarehouseId = requiredString(body.toWarehouseId, "Склад назначения");
+    const lines = arrayOf(body.lines).map((raw) => {
+      const line = asObject(raw);
+      return {
+        itemId: requiredString(line.itemId, "Товар"),
+        locationId: requiredString(line.locationId, "Ячейка"),
+        qty: requiredInt(line.qty, "Количество"),
+      };
+    });
+    return announce(await db.tx(async (q) => {
+      for (const line of lines) await ownLocation(q, line.locationId, fromWarehouseId);
+      return shipToExternal(q, orgId, {
+        fromWarehouseId,
+        toWarehouseId,
+        lines,
+        externalRef: typeof body.externalRef === "string" ? body.externalRef : undefined,
+        consumeReservation: false,
+        responsibleUserId: actor(request).id,
+      });
+    }));
+  });
+
+  app.post("/api/documents/:id/receive", async (request) => {
+    const id = (request.params as { id: string }).id;
+    const doc = await getDocument(db, orgId, id);
+    await assertInbound(actor(request), doc.payload.toWarehouseId);
+    return announce(await db.tx(async (q) => receiveTransfer(q, orgId, id, undefined, undefined, actor(request).id)));
+  });
+
+  app.post("/api/documents/shipment", async (request) => {
+    const body = asObject(request.body);
+    const warehouseId = requiredString(body.warehouseId, "Склад");
+    const lines: { itemId: string; locationId: string; qty: number; markingCodes?: string[] }[] = [];
+    for (const raw of arrayOf(body.lines)) {
+      const line = asObject(raw);
+      const item = await ownItem(db, orgId, requiredString(line.itemId, "Товар"));
+      const qty = requiredInt(line.qty, "Количество");
+      const markingCodes = stringList(line.markingCodes);
+      if (item.requires_marking && markingCodes.length !== qty) throw new HttpError(400, "Нужен код маркировки на каждую штуку");
+      lines.push({
+        itemId: item.id,
+        locationId: requiredString(line.locationId, "Ячейка"),
+        qty,
+        markingCodes: item.requires_marking ? markingCodes : undefined,
+      });
+    }
+    return announce(await db.tx(async (q) => {
+      for (const line of lines) await ownLocation(q, line.locationId, warehouseId);
+      return saveDocument(q, orgId, {
+        type: "sale",
+        status: "posted",
+        responsibleUserId: actor(request).id,
+        payload: { warehouseId, lines },
+        command: { type: "shipment", warehouseId, consumeReservation: false, lines },
+      });
+    }));
+  });
+
+  app.post("/api/documents/inventory", async (request) => {
+    const body = asObject(request.body);
+    const warehouseId = requiredString(body.warehouseId, "Склад");
+    const lines = arrayOf(body.lines).map((raw) => {
+      const line = asObject(raw);
+      return {
+        itemId: requiredString(line.itemId, "Товар"),
+        locationId: requiredString(line.locationId, "Ячейка"),
+        countedOnHand: requiredInt(line.countedOnHand, "Факт", true),
+      };
+    });
+    return announce(await db.tx(async (q) => {
+      for (const line of lines) await ownLocation(q, line.locationId, warehouseId);
+      return saveDocument(q, orgId, {
+        type: "inventory",
+        status: "posted",
+        responsibleUserId: actor(request).id,
+        payload: { warehouseId, lines },
+        command: { type: "inventory", warehouseId, lines },
+      });
+    }));
+  });
+
+  app.get("/api/tasks", async () => {
+    const rows = await db.query(
+      "SELECT id, type, status, action, payload, created_at FROM warehouse_tasks WHERE organization_id = $1 ORDER BY created_at DESC",
+      [orgId],
+    );
+    return { tasks: rows.rows.map((row) => ({ ...row, payload: asJson(row.payload) })) };
+  });
+
+  app.post("/api/tasks/count", async (request) => {
+    const body = asObject(request.body);
+    const location = await ownLocation(db, requiredString(body.locationId, "Ячейка"));
+    const item = await ownItem(db, orgId, requiredString(body.itemId, "Товар"));
+    const state = await loadState(db, orgId, false);
+    const current = state.balances.find((balance) => balance.locationId === location.id && balance.itemId === item.id);
+    const taskId = await createTask(db, orgId, {
+      type: "count",
+      action: "inventory",
+      payload: {
+        lines: [{
+          id: randomUUID(),
+          itemId: item.id,
+          sku: item.sku,
+          itemName: item.name,
+          barcode: item.barcode,
+          barcodes: await scanBarcodes(db, item.id, item.barcode),
+          locationId: location.id,
+          locationBarcode: location.barcode,
+          qty: current?.onHand ?? 0,
+          confirmedQty: 0,
+          requiresMarking: false,
+        }],
+      },
+    });
+    return { taskId };
+  });
+
+  app.post("/api/tasks/:id/confirm", async (request) => {
+    const taskId = (request.params as { id: string }).id;
+    const body = asObject(request.body);
+    const clientOperationId = requiredString(body.clientOperationId, "Ключ операции");
+    const scan = {
+      lineId: requiredString(body.lineId, "Строка"),
+      locationBarcode: requiredString(body.locationBarcode, "Ячейка"),
+      itemBarcode: requiredString(body.itemBarcode, "Товар"),
+      qty: requiredInt(body.qty, "Количество", true),
+      markingCodes: stringList(body.markingCodes),
+    };
+    return db.tx(async (q) => {
+      const existing = await q.query("SELECT response FROM operation_keys WHERE client_operation_id = $1", [clientOperationId]);
+      if (existing.rows[0]) return asJson(existing.rows[0].response);
+      const response = await confirmTask(q, orgId, taskId, scan, actor(request).id);
+      await q.query(
+        "INSERT INTO operation_keys (client_operation_id, organization_id, response) VALUES ($1, $2, $3::jsonb)",
+        [clientOperationId, orgId, JSON.stringify(response)],
+      );
+      return response;
+    });
+  });
+
+  app.post("/api/fulfillment/:warehouseId/snapshot", async (request) => {
+    const warehouseId = (request.params as { warehouseId: string }).warehouseId;
+    assertOwnFulfillment(actor(request), warehouseId);
+    await assertWarehouse(db, orgId, warehouseId, "fulfillment");
+    const body = asObject(request.body);
+    await db.query(
+      `INSERT INTO fulfillment_inbox (warehouse_id, payload) VALUES ($1, $2::jsonb)
+       ON CONFLICT (warehouse_id) DO UPDATE SET payload = EXCLUDED.payload, updated_at = now()`,
+      [warehouseId, JSON.stringify({ lines: arrayOf(body.lines) })],
+    );
+    return { ok: true };
+  });
+
+  app.post("/api/fulfillment/:warehouseId/upload", async (request) => {
+    const warehouseId = (request.params as { warehouseId: string }).warehouseId;
+    assertOwnFulfillment(actor(request), warehouseId);
+    await assertWarehouse(db, orgId, warehouseId, "fulfillment");
+    const body = asObject(request.body);
+    const lines = parseStockText(requiredString(body.text, "Файл"));
+    return db.tx((q) => writeFulfillmentSync(q, orgId, warehouseId, `upload-${randomUUID()}`, lines, actor(request).id));
+  });
+
+  app.post("/api/fulfillment/:warehouseId/sync", async (request) => {
+    const warehouseId = (request.params as { warehouseId: string }).warehouseId;
+    assertOwnFulfillment(actor(request), warehouseId);
+    await assertWarehouse(db, orgId, warehouseId, "fulfillment");
+    const body = asObject(request.body);
+    const externalId = requiredString(body.externalId, "Внешний номер");
+    return db.tx(async (q) => {
+      const duplicate = await q.query("SELECT id FROM documents WHERE organization_id = $1 AND external_id = $2", [orgId, externalId]);
+      if (duplicate.rows[0]) return { id: duplicate.rows[0].id, replayed: true };
+      const stored = await q.query("SELECT payload FROM fulfillment_inbox WHERE warehouse_id = $1", [warehouseId]);
+      const source = body.lines ? { lines: arrayOf(body.lines) } : asJson<{ lines?: unknown[] }>(stored.rows[0]?.payload ?? { lines: [] });
+      const lines: { itemId: string; onHand: number }[] = [];
+      for (const raw of source.lines ?? []) {
+        const line = asObject(raw);
+        const sku = requiredString(line.sku, "SKU");
+        const item = await q.query("SELECT id FROM items WHERE organization_id = $1 AND sku = $2", [orgId, sku]);
+        if (!item.rows[0]) throw new HttpError(400, `Неизвестный SKU ${sku}`);
+        lines.push({ itemId: item.rows[0].id, onHand: requiredInt(line.onHand, "Остаток", true) });
+      }
+      return saveDocument(q, orgId, {
+        type: "fulfillment_sync",
+        status: "posted",
+        responsibleUserId: actor(request).id,
+        externalId,
+        payload: { warehouseId, lines },
+        command: { type: "fulfillment_sync", warehouseId, lines },
+      });
+    });
+  });
+
+  app.post("/api/fulfillment/receipts", async (request) => {
+    const body = asObject(request.body);
+    const externalRef = requiredString(body.externalRef, "Внешний номер");
+    const warehouseId = requiredString(body.warehouseId, "Фулфилмент");
+    const status = requiredString(body.status, "Статус");
+    if (status !== "pending" && status !== "accepted") throw new HttpError(400, "Статус приёмки: pending или accepted");
+    assertOwnFulfillment(actor(request), warehouseId);
+    await db.query(
+      `INSERT INTO fulfillment_receipts (external_ref, warehouse_id, status) VALUES ($1, $2, $3)
+       ON CONFLICT (external_ref) DO UPDATE SET status = EXCLUDED.status, warehouse_id = EXCLUDED.warehouse_id`,
+      [externalRef, warehouseId, status],
+    );
+    return { ok: true };
+  });
+
+  app.post("/api/documents/:id/pull-receipt", async (request) => {
+    const id = (request.params as { id: string }).id;
+    return db.tx(async (q) => {
+      const doc = await q.query("SELECT payload, status FROM documents WHERE organization_id = $1 AND id = $2", [orgId, id]);
+      const row = doc.rows[0] as { payload: unknown; status: string } | undefined;
+      if (!row) throw new HttpError(404, "Документ не найден");
+      if (row.status === "received") return { documentId: id, status: "received" };
+      const payload = asJson<{ externalRef?: string }>(row.payload);
+      if (!payload.externalRef) throw new HttpError(400, "У перемещения нет внешнего номера");
+      const full = await getDocument(q, orgId, id);
+      await assertInbound(actor(request), full.payload.toWarehouseId);
+      const receipt = await q.query("SELECT status FROM fulfillment_receipts WHERE external_ref = $1", [payload.externalRef]);
+      if (receipt.rows[0]?.status !== "accepted") return { documentId: id, status: "pending" };
+      return receiveTransfer(q, orgId, id, undefined, undefined, actor(request).id);
+    });
+  });
+
+  app.get("/api/marketplace/accounts", async () => {
+    const rows = await db.query(
+      `SELECT id, platform, name, enabled, mode, own_warehouse_id, fbo_warehouse_id, credentials
+       FROM marketplace_accounts WHERE organization_id = $1
+       ORDER BY CASE platform WHEN 'ozon' THEN 1 WHEN 'wildberries' THEN 2 ELSE 3 END`,
+      [orgId],
+    );
+    return {
+      accounts: rows.rows.map((row) => ({
+        id: row.id,
+        platform: row.platform,
+        name: row.name,
+        enabled: row.enabled,
+        mode: row.mode,
+        own_warehouse_id: row.own_warehouse_id,
+        fbo_warehouse_id: row.fbo_warehouse_id,
+        credentials: maskedCredentials(row.credentials),
+      })),
+    };
+  });
+
+  app.get("/api/admin/fulfillment-tokens", async () => {
+    const rows = await db.query<{ id: string; name: string; api_token: string | null }>(
+      "SELECT id, name, api_token FROM warehouses WHERE organization_id = $1 AND type = 'fulfillment' ORDER BY name",
+      [orgId],
+    );
+    return {
+      warehouses: rows.rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        configured: Boolean(row.api_token),
+        tokenMask: maskSecret(row.api_token),
+      })),
+    };
+  });
+
+  app.patch("/api/admin/fulfillment-tokens/:id", async (request) => {
+    const id = (request.params as { id: string }).id;
+    const body = asObject(request.body);
+    const apiToken = requiredString(body.apiToken, "Токен");
+    if (apiToken.startsWith("••••")) throw new HttpError(400, "Введите новый токен");
+    await assertWarehouse(db, orgId, id, "fulfillment");
+    await db.query("UPDATE warehouses SET api_token = $1 WHERE id = $2 AND organization_id = $3", [apiToken, id, orgId]);
+    return { id, configured: true, tokenMask: maskSecret(apiToken) };
+  });
+
+  app.get("/api/admin/notifications", async () => notificationSettings(db, orgId));
+
+  app.post("/api/admin/notifications", async (request) =>
+    saveNotificationSettings(db, orgId, asObject(request.body)),
+  );
+
+  app.post("/api/admin/notifications/test", async (request) => {
+    const body = asObject(request.body);
+    return sendNotificationTest(db, orgId, requiredString(body.channel, "Канал"));
+  });
+
+  app.post("/api/admin/notifications/telegram/sync", async () => syncTelegramChats(db, orgId));
+
+  app.post("/api/admin/notifications/telegram/chats", async (request) =>
+    addTelegramChat(db, orgId, asObject(request.body)),
+  );
+
+  app.patch("/api/admin/notifications/telegram/chats/:id", async (request) => {
+    const id = (request.params as { id: string }).id;
+    return updateTelegramChat(db, orgId, id, asObject(request.body));
+  });
+
+  app.delete("/api/admin/notifications/telegram/chats/:id", async (request) => {
+    const id = (request.params as { id: string }).id;
+    return deleteTelegramChat(db, orgId, id);
+  });
+
+  app.get("/api/employees", async () => listEmployees(db, orgId));
+
+  app.post("/api/employees", async (request) => saveEmployee(db, orgId, null, asObject(request.body)));
+
+  app.patch("/api/employees/:id", async (request) => {
+    const id = (request.params as { id: string }).id;
+    return saveEmployee(db, orgId, id, asObject(request.body));
+  });
+
+  app.delete("/api/employees/:id", async (request) => {
+    const id = (request.params as { id: string }).id;
+    return removeEmployee(db, orgId, id);
+  });
+
+  app.get("/api/users", async () => {
+    const rows = await db.query(
+      "SELECT id, login, role, warehouse_id FROM users WHERE organization_id = $1 ORDER BY login",
+      [orgId],
+    );
+    return { users: rows.rows };
+  });
+
+  app.post("/api/users", async (request) => {
+    const body = asObject(request.body);
+    const role = requiredString(body.role, "Роль");
+    if (role !== "admin" && role !== "warehouse" && role !== "fulfillment") throw new HttpError(400, "Неизвестная роль");
+    const warehouseId = typeof body.warehouseId === "string" && body.warehouseId ? body.warehouseId : null;
+    if (role === "fulfillment") {
+      if (!warehouseId) throw new HttpError(400, "Пользователь фулфилмента привязан к складу");
+      await assertWarehouse(db, orgId, warehouseId, "fulfillment");
+    }
+    const id = randomUUID();
+    await db.query(
+      `INSERT INTO users (id, organization_id, login, password_hash, role, warehouse_id)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [id, orgId, requiredString(body.login, "Логин"), hashPassword(requiredString(body.password, "Пароль")), role, role === "fulfillment" ? warehouseId : null],
+    );
+    return { id, login: body.login, role };
+  });
+
+  app.patch("/api/marketplace/accounts/:id", async (request) => {
+    const id = (request.params as { id: string }).id;
+    const body = asObject(request.body);
+    const account = await accountById(db, orgId, id);
+    const enabled = body.enabled === undefined ? account.enabled : Boolean(body.enabled);
+    const mode = body.mode === undefined ? account.mode : requiredString(body.mode, "Режим");
+    if (mode !== "mock" && mode !== "live") throw new HttpError(400, "Режим: mock или live");
+    const next = { ...account.credentials };
+    if (body.credentials && typeof body.credentials === "object") {
+      for (const [key, value] of Object.entries(body.credentials as Record<string, unknown>)) {
+        if (typeof value !== "string" || !value.trim() || value.trim().startsWith("••••")) continue;
+        next[key] = value.trim();
+      }
+    }
+    await db.query("UPDATE marketplace_accounts SET enabled = $1, mode = $2, credentials = $3::jsonb WHERE id = $4", [
+      enabled,
+      mode,
+      JSON.stringify(next),
+      id,
+    ]);
+    return { id, enabled, mode, credentials: maskedCredentials(next) };
+  });
+
+  app.post("/api/marketplace/accounts/:id/inbox", async (request) => {
+    const accountId = (request.params as { id: string }).id;
+    const body = asObject(request.body);
+    const externalId = requiredString(body.externalId, "Номер заказа");
+    await accountById(db, orgId, accountId);
+    const lines = arrayOf(body.lines).map((raw) => {
+      const line = asObject(raw);
+      return { sku: requiredString(line.sku, "SKU"), qty: requiredInt(line.qty, "Количество") };
+    });
+    await db.query(
+      `INSERT INTO marketplace_inbox (id, account_id, external_id, payload) VALUES ($1, $2, $3, $4::jsonb)
+       ON CONFLICT (account_id, external_id) DO UPDATE SET payload = EXCLUDED.payload, consumed = false`,
+      [randomUUID(), accountId, externalId, JSON.stringify({ lines })],
+    );
+    return { ok: true };
+  });
+
+  app.post("/api/marketplace/accounts/:id/import", async (request) => {
+    const accountId = (request.params as { id: string }).id;
+    const imported = await db.tx(async (q) => ({ orders: await importAccountOrders(q, orgId, accountId, actor(request).id) }));
+    try {
+      await notifyOrders(db, orgId, imported.orders);
+    } catch (error) {
+      console.error(error);
+    }
+    return imported;
+  });
+
+  app.post("/api/marketplace/accounts/:id/push", async (request) => {
+    const accountId = (request.params as { id: string }).id;
+    return db.tx(async (q) => pushAccountStock(q, orgId, accountId));
+  });
+
+  app.get("/api/marketplace/orders", async () => {
+    const rows = await db.query(
+      `SELECT o.id, o.account_id, o.external_id, o.status, o.created_at, a.platform
+       FROM marketplace_orders o JOIN marketplace_accounts a ON a.id = o.account_id
+       WHERE o.organization_id = $1 ORDER BY o.created_at DESC`,
+      [orgId],
+    );
+    return { orders: rows.rows };
+  });
+
+  app.post("/api/marketplace/orders/:id/cancel", async (request) => {
+    const id = (request.params as { id: string }).id;
+    return db.tx(async (q) => cancelOrder(q, orgId, id, actor(request).id));
+  });
+
+  app.post("/api/marketplace/orders/:id/ship", async (request) => {
+    const id = (request.params as { id: string }).id;
+    return db.tx(async (q) => shipOrderFromWeb(q, orgId, id, actor(request).id));
+  });
+
+  app.get("/api/fbo-supplies", async () => {
+    const rows = await db.query(
+      `SELECT s.id, s.account_id, s.status, s.created_at, a.platform
+       FROM fbo_supplies s JOIN marketplace_accounts a ON a.id = s.account_id
+       WHERE s.organization_id = $1 ORDER BY s.created_at DESC`,
+      [orgId],
+    );
+    return { supplies: rows.rows };
+  });
+
+  app.post("/api/marketplace/accounts/:id/fbo-supplies", async (request) => {
+    const accountId = (request.params as { id: string }).id;
+    const body = asObject(request.body);
+    const lines = arrayOf(body.lines).map((raw) => {
+      const line = asObject(raw);
+      return { itemId: requiredString(line.itemId, "Товар"), qty: requiredInt(line.qty, "Количество") };
+    });
+    return db.tx(async (q) => createFboSupply(q, orgId, accountId, lines, actor(request).id));
+  });
+
+  app.post("/api/fbo-supplies/:id/receive", async (request) => {
+    const id = (request.params as { id: string }).id;
+    return db.tx(async (q) => receiveFboSupply(q, orgId, id));
+  });
+
+  app.get("/api/tracker", async (request) => {
+    const query = request.query as { kind?: string; status?: string };
+    const rows = await db.query(
+      `SELECT id, title, description, kind, status, created_at
+       FROM tracker_items
+       WHERE organization_id = $1
+         AND ($2::text IS NULL OR kind = $2)
+         AND ($3::text IS NULL OR status = $3)
+       ORDER BY created_at DESC`,
+      [orgId, query.kind || null, query.status || null],
+    );
+    return { items: rows.rows };
+  });
+
+  app.post("/api/tracker", async (request) => {
+    const body = asObject(request.body);
+    const kind = requiredString(body.kind, "Тип");
+    if (kind !== "backlog" && kind !== "bug") throw new HttpError(400, "Тип: backlog или bug");
+    const id = randomUUID();
+    await db.query(
+      `INSERT INTO tracker_items (id, organization_id, title, description, kind, status)
+       VALUES ($1, $2, $3, $4, $5, 'open')`,
+      [id, orgId, requiredString(body.title, "Заголовок"), typeof body.description === "string" ? body.description.trim() : "", kind],
+    );
+    const created = await db.query("SELECT created_at FROM tracker_items WHERE id = $1", [id]);
+    return { id, status: "open", createdAt: created.rows[0]?.created_at };
+  });
+
+  app.patch("/api/tracker/:id", async (request) => {
+    const id = (request.params as { id: string }).id;
+    const status = requiredString(asObject(request.body).status, "Статус");
+    if (!["open", "in_progress", "done"].includes(status)) throw new HttpError(400, "Неизвестный статус");
+    const updated = await db.query(
+      "UPDATE tracker_items SET status = $1 WHERE organization_id = $2 AND id = $3",
+      [status, orgId, id],
+    );
+    if (!updated.rowCount) throw new HttpError(404, "Запись не найдена");
+    return { id, status };
+  });
+
+  return app;
+}
+
+async function assertWarehouse(db: Db, orgId: string, warehouseId: string, type: string) {
+  const row = await db.query("SELECT type FROM warehouses WHERE organization_id = $1 AND id = $2", [orgId, warehouseId]);
+  if (!row.rows[0]) throw new HttpError(404, "Склад не найден");
+  if (row.rows[0].type !== type) throw new HttpError(400, "Неподходящий тип склада");
+}
+
+function arrayOf(value: unknown): unknown[] {
+  if (!Array.isArray(value) || value.length === 0) throw new HttpError(400, "Нужна хотя бы одна строка");
+  return value;
+}
+
+function stringList(value: unknown): string[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw new HttpError(400, "Коды маркировки должны быть списком");
+  return value.map((item, index) => requiredString(item, `Код ${index + 1}`));
+}
+
+function actor(request: unknown): SessionUser {
+  const user = (request as { user?: SessionUser }).user;
+  if (!user) throw new HttpError(401, "Нужно войти");
+  return user;
+}
+
+function assertInbound(user: SessionUser, toWarehouseId: string | null): void {
+  if (user.role === "admin") return;
+  if (user.role === "warehouse") throw new HttpError(403, "Приёмку фулфилмента подтверждает оператор");
+  if (!toWarehouseId || user.warehouseId !== toWarehouseId) throw new HttpError(403, "Можно подтверждать только свой фулфилмент");
+}
+
+function maskedCredentials(raw: unknown): Record<string, string> {
+  const source = (typeof raw === "string" ? JSON.parse(raw) : raw ?? {}) as Record<string, string>;
+  const masked: Record<string, string> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (typeof value === "string" && value) masked[key] = maskSecret(value);
+  }
+  return masked;
+}
+
+function parseStockText(text: string): { sku: string; onHand: number }[] {
+  const rows = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || /^sku\b/i.test(line)) continue;
+    const [sku, qty] = line.split(/[,;\t]/).map((part) => part.trim());
+    if (!sku || qty === undefined) throw new HttpError(400, "В строке файла нужны SKU и количество");
+    rows.push({ sku, onHand: requiredInt(Number(qty), "Количество", true) });
+  }
+  if (rows.length === 0) throw new HttpError(400, "В файле нет строк");
+  return rows;
+}
+
+async function writeFulfillmentSync(
+  q: Queryable,
+  orgId: string,
+  warehouseId: string,
+  externalId: string,
+  rawLines: { sku: string; onHand: number }[],
+  userId?: string | null,
+) {
+  const duplicate = await q.query("SELECT id FROM documents WHERE organization_id = $1 AND external_id = $2", [orgId, externalId]);
+  if (duplicate.rows[0]) return { id: duplicate.rows[0].id, replayed: true };
+  const lines = [];
+  for (const line of rawLines) {
+    const item = await q.query("SELECT id FROM items WHERE organization_id = $1 AND sku = $2", [orgId, line.sku]);
+    if (!item.rows[0]) throw new HttpError(400, `Неизвестный SKU ${line.sku}`);
+    lines.push({ itemId: item.rows[0].id, onHand: line.onHand });
+  }
+  return saveDocument(q, orgId, {
+    type: "fulfillment_sync",
+    status: "posted",
+    responsibleUserId: userId,
+    externalId,
+    payload: { warehouseId, lines },
+    command: { type: "fulfillment_sync", warehouseId, lines },
+  });
+}

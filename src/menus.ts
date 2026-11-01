@@ -1,0 +1,39 @@
+export const menuCatalog = [
+  ["/", "Главная"],
+  ["/companies", "Организации"],
+  ["/items", "Номенклатура"],
+  ["/warehouses", "Склады и ячейки"],
+  ["/suppliers", "Поставщики"],
+  ["/customers", "Клиенты"],
+  ["/employees", "Сотрудники склада"],
+  ["/documents?journal=purchase_order", "Заказ поставщику"],
+  ["/documents?journal=receipt", "Поступления"],
+  ["/documents?journal=supplier_return", "Возврат поставщику"],
+  ["/documents?journal=transfer_order", "Заказ на перемещение"],
+  ["/documents?journal=transfer", "Перемещение"],
+  ["/documents?journal=inventory", "Инвентаризация"],
+  ["/documents?journal=customer_order", "Заказ клиента"],
+  ["/documents?journal=sale", "Реализация"],
+  ["/documents?journal=customer_return", "Возврат товаров клиента"],
+  ["/tasks", "Задания склада"],
+  ["/stock", "Остатки"],
+  ["/reports/suppliers", "Ведомость по поставщикам"],
+  ["/reports/shipments", "Ведомость по отгрузкам"],
+  ["/market", "Маркетплейсы"],
+  ["/admin/users", "Пользователи и роли"],
+  ["/admin/tokens", "Токены кабинетов"],
+  ["/admin/notifications", "Уведомления"],
+  ["/tracker", "Бэклог разработки"],
+  ["/fulfillment", "Фулфилмент"],
+] as const;
+
+const allowed = new Set<string>(menuCatalog.map(([path]) => path));
+
+export function cleanMenus(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.map(String).filter((item) => allowed.has(item)))];
+}
+
+export function parseMenus(value: string | null | undefined): string[] {
+  return cleanMenus((value ?? "").split(",").map((item) => item.trim()).filter(Boolean));
+}
