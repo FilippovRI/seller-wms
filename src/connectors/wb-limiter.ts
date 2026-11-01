@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+﻿import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { HttpError } from "../http.js";
 
@@ -68,7 +68,9 @@ async function doRequest(cat: WbCategory, url: string, init: { method?: string; 
   }
   s.nextAt = Date.now() + WB_CATEGORIES[cat].intervalMs;
   save();
-  let res: Response;
+  let res: Response | undefined;
+  // Повтор только если соединение не установилось (запрос до WB не дошёл и лимит не тратит).
+  for (let attempt = 0; attempt < 3 && !res; attempt++) {
   try {
     res = await fetch(url, {
       method: init.method ?? "POST",
@@ -77,9 +79,13 @@ async function doRequest(cat: WbCategory, url: string, init: { method?: string; 
       signal: AbortSignal.timeout(60_000),
     });
   } catch (e) {
-    s.lastError = "Сеть: " + (e as Error).message; s.at = Date.now(); save();
+    const c0 = (e as Error & { cause?: { code?: string } }).cause;
+    if (c0?.code === "UND_ERR_CONNECT_TIMEOUT" && attempt < 2) { await new Promise((r) => setTimeout(r, 5000)); continue; }
+    const c = (e as Error & { cause?: { code?: string; message?: string } }).cause; s.lastError = "Сеть: " + (e as Error).message + (c ? " (" + (c.code ?? "") + " " + (c.message ?? "") + ")" : ""); s.at = Date.now(); save();
     throw new HttpError(502, s.lastError);
   }
+  }
+  if (!res) throw new HttpError(502, "WB: нет соединения");
   const text = await res.text();
   s.lastStatus = res.status; s.at = Date.now();
   const rem = Number(res.headers.get("X-Ratelimit-Remaining"));

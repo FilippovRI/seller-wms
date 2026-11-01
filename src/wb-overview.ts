@@ -17,9 +17,11 @@ export function wbSnapshot(): Snapshot | null {
 }
 
 async function wbToken(q: Queryable, orgId: string) {
-  const r = await q.query<{ wb_token: string }>("SELECT wb_token FROM companies WHERE organization_id = $1 AND wb_token <> ''", [orgId]);
-  if (!r.rows[0]) throw new HttpError(400, "РќРµ Р·Р°РґР°РЅ С‚РѕРєРµРЅ WB РІ РѕСЂРіР°РЅРёР·Р°С†РёРё");
-  return r.rows[0].wb_token;
+  // персональный токен (поле "финансы") приоритетнее базового
+  const r = await q.query<{ wb_token: string; wb_finance_token: string }>("SELECT wb_token, wb_finance_token FROM companies WHERE organization_id = $1 AND (wb_token <> '' OR wb_finance_token <> '')", [orgId]);
+  const t = r.rows[0]?.wb_finance_token || r.rows[0]?.wb_token;
+  if (!t) throw new HttpError(400, "Не задан токен WB в организации");
+  return t;
 }
 
 /** РћСЃС‚Р°С‚РєРё РЅР° СЃРєР»Р°РґР°С… WB С‡РµСЂРµР· РђРЅР°Р»РёС‚РёРєСѓ (supplier/stocks РѕС‚РєР»СЋС‡С‘РЅ 23.06.2026). РќСѓР¶РµРЅ РїРµСЂСЃРѕРЅР°Р»СЊРЅС‹Р№/СЃРµСЂРІРёСЃРЅС‹Р№ С‚РѕРєРµРЅ СЃ РєР°С‚РµРіРѕСЂРёРµР№ "РђРЅР°Р»РёС‚РёРєР°". */
