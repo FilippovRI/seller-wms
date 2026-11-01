@@ -1,11 +1,11 @@
 import { Fragment, useMemo, useState } from "react";
 import { api, useData } from "./api";
 
-interface Row { itemId: string | null; sku: string; name: string; own: number; fulfillment: number; transit: number; fboBook: number; reserved: number; wb: number; toClient: number; fromClient: number; total: number; flags: string[]; byWarehouse: { name: string; type: string; qty: number }[]; byWb: { name: string; qty: number }[]; card?: { nmId: string; photo: string; photoBig: string; brand: string; subject: string; title: string; vendorCode: string; dimensions: { length?: number; width?: number; height?: number; weight?: number } | null; sizes: string[]; characteristics: { name: string; value: string }[] } }
+interface Row { itemId: string | null; sku: string; name: string; own: number; fulfillment: number; transit: number; fboBook: number; ffApi: number; reserved: number; wb: number; toClient: number; fromClient: number; total: number; flags: string[]; byWarehouse: { name: string; type: string; qty: number }[]; byWb: { name: string; qty: number }[]; card?: { nmId: string; photo: string; photoBig: string; brand: string; subject: string; title: string; vendorCode: string; dimensions: { length?: number; width?: number; height?: number; weight?: number } | null; sizes: string[]; characteristics: { name: string; value: string }[] } }
 interface Limit { category: string; label: string; blockedUntil: string | null; nextAt: string | null; lastStatus: number | null; lastError: string | null }
 
 const cols: [keyof Row, string][] = [
-  ["wb", "На WB"], ["toClient", "Едет к клиенту"], ["fromClient", "Возврат от клиента"], ["fboBook", "FBO по учёту"],
+  ["wb", "На WB"], ["toClient", "Едет к клиенту"], ["fromClient", "Возврат от клиента"], ["ffApi", "\u0424\u0443\u043b\u0444\u0438\u043b\u043c\u0435\u043d\u0442 (API)"], ["fboBook", "FBO по учёту"],
   ["transit", "В пути"], ["fulfillment", "У фулфилмента"], ["own", "Наши склады"], ["reserved", "Резерв"], ["total", "Итого"],
 ];
 const time = (v: string) => new Date(v).toLocaleString("ru-RU");
@@ -32,6 +32,22 @@ export function OverviewPage() {
       await reload();
     } catch (e) { setMsg(e instanceof Error ? e.message : "Ошибка"); }
     finally { setBusy(false); limits.reload(); }
+  }
+  const [ffUrl, setFfUrl] = useState("");
+  const [ffToken, setFfToken] = useState("");
+  const ffCfg = useData<{ url: string; tokenMask: string }>("/api/ff/config");
+  async function saveFf() {
+    await api("/api/ff/config", { method: "POST", body: JSON.stringify({ url: ffUrl || ffCfg.data?.url, token: ffToken }) });
+    setFfToken(""); setMsg("\u0421\u043e\u0445\u0440\u0430\u043d\u0435\u043d\u043e"); ffCfg.reload();
+  }
+  async function syncFf() {
+    setBusy(true); setMsg("");
+    try {
+      const r = await api<{ rows: number; total: number }>("/api/ff/stocks/sync", { method: "POST" });
+      setMsg("\u0422\u043e\u0432\u0430\u0440\u043e\u0432 \u0424\u0424: " + r.rows + ", \u0448\u0442: " + r.total);
+      await reload();
+    } catch (e) { setMsg(e instanceof Error ? e.message : "Error"); }
+    finally { setBusy(false); }
   }
   async function syncCards() {
     setBusy(true); setMsg("");
@@ -63,6 +79,12 @@ export function OverviewPage() {
         <label><input type="checkbox" checked={onlyFlags} onChange={(e) => setOnlyFlags(e.target.checked)} /> только расхождения</label>
         <button disabled={busy} onClick={sync}>{busy ? "Загрузка…" : "Обновить остатки WB"}</button>
         <button disabled={busy} onClick={syncCards}>Обновить карточки WB</button>
+        <button disabled={busy} onClick={syncFf}>{"\u041e\u0431\u043d\u043e\u0432\u0438\u0442\u044c \u043e\u0441\u0442\u0430\u0442\u043a\u0438 \u0444\u0443\u043b\u0444\u0438\u043b\u043c\u0435\u043d\u0442\u0430"}</button>
+        <details style={{ display: "inline-block" }}><summary>{"\u0424\u0424 API"}</summary>
+          <input placeholder={"\u0410\u0434\u0440\u0435\u0441 \u0444\u0443\u043b\u0444\u0438\u043b\u043c\u0435\u043d\u0442\u0430"} defaultValue={ffCfg.data?.url} onChange={(e) => setFfUrl(e.target.value)} />
+          <input type="password" autoComplete="off" placeholder={ffCfg.data?.tokenMask || "\u0422\u043e\u043a\u0435\u043d \u0444\u0443\u043b\u0444\u0438\u043b\u043c\u0435\u043d\u0442\u0430"} value={ffToken} onChange={(e) => setFfToken(e.target.value)} />
+          <button onClick={saveFf}>{"\u0421\u043e\u0445\u0440\u0430\u043d\u0438\u0442\u044c"}</button>
+        </details>
         <button onClick={exportCsv}>Excel (CSV)</button>
       </div>
       {blocked.length ? (

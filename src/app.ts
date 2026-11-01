@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { wbLimitsStatus } from "./connectors/wb-limiter.js";
 import { overview, syncWbStocks } from "./wb-overview.js";
 import { syncWbCards } from "./wb-cards.js";
+import { ffConfig, setFfConfig, syncFfStocks } from "./ff-celicom.js";
 import Fastify, { type FastifyInstance } from "fastify";
 import cors from "@fastify/cors";
 import { fbsAvailable, StockError } from "./domain/stock.js";
@@ -999,6 +1000,9 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
 
   app.get("/api/wb/limits", async () => ({ categories: wbLimitsStatus() }));
   app.post("/api/wb/stocks/sync", async () => db.tx(async (q) => syncWbStocks(q, orgId)));
+  app.get("/api/ff/config", async () => ffConfig());
+  app.post("/api/ff/config", async (request) => setFfConfig((request.body ?? {}) as { url?: string; token?: string }));
+  app.post("/api/ff/stocks/sync", async () => syncFfStocks());
   app.post("/api/wb/cards/sync", async () => db.tx(async (q) => syncWbCards(q, orgId)));
   app.get("/api/overview", async () => db.tx(async (q) => overview(q, orgId)));
 
