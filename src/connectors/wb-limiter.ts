@@ -76,7 +76,7 @@ async function doRequest(cat: WbCategory, url: string, init: { method?: string; 
       method: init.method ?? "POST",
       headers: { "Content-Type": "application/json", Authorization: init.token },
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
-      signal: AbortSignal.timeout(60_000),
+      signal: AbortSignal.timeout(180_000),
     });
   } catch (e) {
     const c0 = (e as Error & { cause?: { code?: string } }).cause;

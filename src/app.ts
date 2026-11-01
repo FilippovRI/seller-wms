@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { wbLimitsStatus } from "./connectors/wb-limiter.js";
 import { overview, syncWbStocks } from "./wb-overview.js";
 import { syncWbCards } from "./wb-cards.js";
+import { history, startFfShipments, startWbSupplies, startWbRealization } from "./history.js";
 import { ffConfig, setFfConfig, syncFfStocks } from "./ff-celicom.js";
 import Fastify, { type FastifyInstance } from "fastify";
 import cors from "@fastify/cors";
@@ -59,6 +60,8 @@ import {
   saveDocument,
   warehouseTracksQuantity,
   shipOrderFromWeb,
+  shipFboSupplyFromWeb,
+  cancelFboSupply,
   shipToExternal,
 } from "./store.js";
 
@@ -82,6 +85,16 @@ async function ensureOwnZoneCells(db: Db) {
       );
     }
   }
+}
+
+function marksOf(body: unknown): Record<string, string[]> {
+  const raw = (body && typeof body === "object" ? (body as { marks?: unknown }).marks : null) ?? {};
+  if (typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, string[]> = {};
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (Array.isArray(value)) out[key] = value.map((code) => String(code).trim()).filter(Boolean);
+  }
+  return out;
 }
 
 export async function buildApp(db: Db): Promise<FastifyInstance> {
@@ -1000,6 +1013,10 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
 
   app.get("/api/wb/limits", async () => ({ categories: wbLimitsStatus() }));
   app.post("/api/wb/stocks/sync", async () => db.tx(async (q) => syncWbStocks(q, orgId)));
+  app.get("/api/history", async () => history());
+  app.post("/api/history/ff-shipments", async () => { startFfShipments(); return { ok: true }; });
+  app.post("/api/history/wb-supplies", async () => { await db.tx(async (q) => startWbSupplies(q, orgId)); return { ok: true }; });
+  app.post("/api/history/wb-realization", async () => { await db.tx(async (q) => startWbRealization(q, orgId)); return { ok: true }; });
   app.get("/api/ff/config", async () => ffConfig());
   app.post("/api/ff/config", async (request) => setFfConfig((request.body ?? {}) as { url?: string; token?: string }));
   app.post("/api/ff/stocks/sync", async () => syncFfStocks());
@@ -1023,7 +1040,7 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
 
   app.post("/api/marketplace/orders/:id/ship", async (request) => {
     const id = (request.params as { id: string }).id;
-    return db.tx(async (q) => shipOrderFromWeb(q, orgId, id, actor(request).id));
+    return db.tx(async (q) => shipOrderFromWeb(q, orgId, id, actor(request).id, marksOf(request.body)));
   });
 
   app.get("/api/fbo-supplies", async () => {
@@ -1044,6 +1061,16 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
       return { itemId: requiredString(line.itemId, "Товар"), qty: requiredInt(line.qty, "Количество") };
     });
     return db.tx(async (q) => createFboSupply(q, orgId, accountId, lines, actor(request).id));
+  });
+
+  app.post("/api/fbo-supplies/:id/ship", async (request) => {
+    const id = (request.params as { id: string }).id;
+    return db.tx(async (q) => shipFboSupplyFromWeb(q, orgId, id, actor(request).id, marksOf(request.body)));
+  });
+
+  app.post("/api/fbo-supplies/:id/cancel", async (request) => {
+    const id = (request.params as { id: string }).id;
+    return db.tx(async (q) => cancelFboSupply(q, orgId, id, actor(request).id));
   });
 
   app.post("/api/fbo-supplies/:id/receive", async (request) => {
