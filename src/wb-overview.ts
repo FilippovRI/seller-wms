@@ -2,6 +2,7 @@
 import { join } from "node:path";
 import { HttpError } from "./http.js";
 import { wbRequest } from "./connectors/wb-limiter.js";
+import { wbCards } from "./wb-cards.js";
 
 import type { Queryable } from "./db.js";
 type Row = Record<string, unknown>;
@@ -24,7 +25,7 @@ async function wbToken(q: Queryable, orgId: string) {
   return t;
 }
 
-/** РћСЃС‚Р°С‚РєРё РЅР° СЃРєР»Р°РґР°С… WB С‡РµСЂРµР· РђРЅР°Р»РёС‚РёРєСѓ (supplier/stocks РѕС‚РєР»СЋС‡С‘РЅ 23.06.2026). РќСѓР¶РµРЅ РїРµСЂСЃРѕРЅР°Р»СЊРЅС‹Р№/СЃРµСЂРІРёСЃРЅС‹Р№ С‚РѕРєРµРЅ СЃ РєР°С‚РµРіРѕСЂРёРµР№ "РђРЅР°Р»РёС‚РёРєР°". */
+/** Остатки на склаРґах WB через Аналитику (supplier/stocks отключён 23.06.2026). Нужен персональный/сервисный токен СЃ категорией "Аналитика". */
 export async function syncWbStocks(q: Queryable, orgId: string) {
   const token = await wbToken(q, orgId);
   const limit = 250_000;
@@ -49,7 +50,7 @@ export async function syncWbStocks(q: Queryable, orgId: string) {
   return { at: snap.at, rows: rows.length, raw: snap.raw };
 }
 
-/** РЎРІРѕРґРєР° "РіРґРµ Рё СЃРєРѕР»СЊРєРѕ" РїРѕ С‚РѕРІР°СЂСѓ: СЃРІРѕРё СЃРєР»Р°РґС‹, С„СѓР»С„РёР»РјРµРЅС‚, РІ РїСѓС‚Рё, FBO РїРѕ СѓС‡С‘С‚Сѓ, С„Р°РєС‚ WB Рё СЂР°СЃС…РѕР¶РґРµРЅРёСЏ. */
+/** СвоРґка "где Рё сколько" по товару: свои склады, фулфилмент, РІ пути, FBO по учёту, факт WB Рё расхожРґения. */
 export async function overview(q: Queryable, orgId: string) {
   const items = await q.query<{ id: string; sku: string; name: string; barcode: string }>("SELECT id, sku, name, barcode FROM items WHERE organization_id = $1", [orgId]);
   const bal = await q.query<{ item_id: string; type: string; wname: string; on_hand: number; reserved: number }>(
@@ -57,6 +58,8 @@ export async function overview(q: Queryable, orgId: string) {
      FROM balances b JOIN warehouses w ON w.id = b.warehouse_id
      WHERE b.organization_id = $1 GROUP BY b.item_id, w.type, w.name`, [orgId]);
   const snap = wbSnapshot();
+  const cards = wbCards();
+  const mp = await q.query<{ item_id: string; article: string }>("SELECT item_id, article FROM marketplace_products WHERE organization_id = $1 AND platform = 'wildberries'", [orgId]);
   type R = Row & { flags: string[]; byWarehouse: Row[]; byWb: Row[] };
   const blank = (itemId: string | null, sku: string, name: string): R => ({ itemId, sku, name, own: 0, fulfillment: 0, transit: 0, fboBook: 0, reserved: 0, wb: 0, toClient: 0, fromClient: 0, flags: [], byWarehouse: [], byWb: [] });
   const map = new Map<string, R>();
@@ -65,6 +68,7 @@ export async function overview(q: Queryable, orgId: string) {
     map.set(i.id, blank(i.id, i.sku, i.name));
     for (const k of [i.sku, i.barcode]) if (k) keys.set(k, i.id);
   }
+  for (const m of mp.rows) if (m.item_id) keys.set(m.article, m.item_id);
   for (const b of bal.rows) {
     const r = map.get(b.item_id); if (!r) continue;
     const qty = num(b.on_hand);
@@ -76,12 +80,15 @@ export async function overview(q: Queryable, orgId: string) {
     const id = keys.get(w.barcode) || keys.get(w.vendorCode) || keys.get(w.nmId);
     const key = id ?? "wb:" + (w.vendorCode || w.nmId || w.barcode);
     let r = map.get(key);
-    if (!r) { r = blank(null, w.vendorCode, w.vendorCode || w.nmId); r.flags.push("РЅРµС‚ РІ РЅРѕРјРµРЅРєР»Р°С‚СѓСЂРµ"); map.set(key, r); }
+    if (!r) { r = blank(null, w.vendorCode, w.vendorCode || w.nmId); r.flags.push("нет РІ номенклатуре"); map.set(key, r); }
     r.wb = num(r.wb) + w.quantity; r.toClient = num(r.toClient) + w.toClient; r.fromClient = num(r.fromClient) + w.fromClient;
     if (w.quantity) r.byWb.push({ name: w.warehouse, qty: w.quantity });
   }
+  const byItem = new Map(Object.values(cards).filter((c) => c.itemId).map((c) => [c.itemId!, c]));
   const rows = [...map.values()].map((r) => {
-    if (snap && r.itemId && num(r.fboBook) !== num(r.wb)) r.flags.push("СѓС‡С‘С‚ FBO в‰  WB: " + (num(r.wb) - num(r.fboBook)));
+    const card = (r.itemId ? byItem.get(String(r.itemId)) : undefined) ?? Object.values(cards).find((c) => c.vendorCode && c.vendorCode === r.sku);
+    if (card) { r.card = { nmId: card.nmId, photo: card.photo, photoBig: card.photoBig, brand: card.brand, subject: card.subject, title: card.title, vendorCode: card.vendorCode, dimensions: card.dimensions, sizes: card.sizes.map((s) => s.techSize || s.wbSize).filter(Boolean), characteristics: card.characteristics.slice(0, 12) }; if (!r.itemId) r.name = card.title || r.name; }
+    if (snap && r.itemId && num(r.fboBook) !== num(r.wb)) r.flags.push("учёт FBO ≠ WB: " + (num(r.wb) - num(r.fboBook)));
     r.total = num(r.own) + num(r.fulfillment) + num(r.transit) + num(r.wb) + num(r.toClient) + num(r.fromClient);
     return r;
   }).filter((r) => num(r.total) || num(r.fboBook) || r.flags.length);

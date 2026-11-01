@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useState } from "react";
 import { api, useData } from "./api";
 
-interface Row { itemId: string | null; sku: string; name: string; own: number; fulfillment: number; transit: number; fboBook: number; reserved: number; wb: number; toClient: number; fromClient: number; total: number; flags: string[]; byWarehouse: { name: string; type: string; qty: number }[]; byWb: { name: string; qty: number }[] }
+interface Row { itemId: string | null; sku: string; name: string; own: number; fulfillment: number; transit: number; fboBook: number; reserved: number; wb: number; toClient: number; fromClient: number; total: number; flags: string[]; byWarehouse: { name: string; type: string; qty: number }[]; byWb: { name: string; qty: number }[]; card?: { nmId: string; photo: string; photoBig: string; brand: string; subject: string; title: string; vendorCode: string; dimensions: { length?: number; width?: number; height?: number; weight?: number } | null; sizes: string[]; characteristics: { name: string; value: string }[] } }
 interface Limit { category: string; label: string; blockedUntil: string | null; nextAt: string | null; lastStatus: number | null; lastError: string | null }
 
 const cols: [keyof Row, string][] = [
@@ -33,6 +33,15 @@ export function OverviewPage() {
     } catch (e) { setMsg(e instanceof Error ? e.message : "Ошибка"); }
     finally { setBusy(false); limits.reload(); }
   }
+  async function syncCards() {
+    setBusy(true); setMsg("");
+    try {
+      const r = await api<{ cards: number; created: number; linked: number }>("/api/wb/cards/sync", { method: "POST" });
+      setMsg("Карточек WB: " + r.cards + ", создано товаров: " + r.created + ", связано: " + r.linked);
+      await reload();
+    } catch (e) { setMsg(e instanceof Error ? e.message : "Ошибка"); }
+    finally { setBusy(false); limits.reload(); }
+  }
   function exportCsv() {
     const head = ["Товар", "Артикул", ...cols.map((c) => c[1]), "Расхождения"];
     const lines = [head, ...rows.map((r) => [r.name, r.sku, ...cols.map(([k]) => String(r[k])), r.flags.join("; ")])];
@@ -53,6 +62,7 @@ export function OverviewPage() {
         <input placeholder="Поиск: товар, артикул" value={q} onChange={(e) => setQ(e.target.value)} />
         <label><input type="checkbox" checked={onlyFlags} onChange={(e) => setOnlyFlags(e.target.checked)} /> только расхождения</label>
         <button disabled={busy} onClick={sync}>{busy ? "Загрузка…" : "Обновить остатки WB"}</button>
+        <button disabled={busy} onClick={syncCards}>Обновить карточки WB</button>
         <button onClick={exportCsv}>Excel (CSV)</button>
       </div>
       {blocked.length ? (
@@ -65,12 +75,23 @@ export function OverviewPage() {
             {rows.map((r, i) => (
               <Fragment key={i}>
                 <tr onClick={() => setOpen(open === i ? null : i)} style={{ cursor: "pointer", background: r.flags.length ? "#fff7e0" : undefined }}>
-                  <td>{r.name}</td><td>{r.sku}</td>
+                  <td style={{ display: "flex", gap: 8, alignItems: "center" }}>{r.card?.photo ? <img src={r.card.photo} alt="" loading="lazy" style={{ width: 36, height: 48, objectFit: "cover", borderRadius: 4 }} /> : null}<span>{r.name}{r.card ? <><br /><small style={{ color: "#888" }}>{[r.card.brand, r.card.subject, "nm " + r.card.nmId].filter(Boolean).join(" · ")}</small></> : null}</span></td><td>{r.sku}</td>
                   {cols.map(([k]) => <td key={k} style={{ textAlign: "right", fontWeight: k === "total" ? 600 : undefined }}>{Number(r[k]).toLocaleString("ru-RU")}</td>)}
                   <td>{r.flags.join("; ")}</td>
                 </tr>
                 {open === i ? (
                   <tr><td colSpan={cols.length + 3} style={{ fontSize: 12 }}>
+                    {r.card ? (
+                      <div style={{ display: "flex", gap: 12, marginBottom: 6 }}>
+                        {r.card.photoBig ? <a href={r.card.photoBig} target="_blank" rel="noreferrer"><img src={r.card.photo} alt="" style={{ width: 90, borderRadius: 6 }} /></a> : null}
+                        <div>
+                          <div><b>{r.card.title}</b> · <a href={"https://www.wildberries.ru/catalog/" + r.card.nmId + "/detail.aspx"} target="_blank" rel="noreferrer">открыть на WB</a></div>
+                          <div>Артикул продавца: {r.card.vendorCode} · Размеры: {r.card.sizes.join(", ") || "—"}</div>
+                          {r.card.dimensions ? <div>Габариты: {r.card.dimensions.length}×{r.card.dimensions.width}×{r.card.dimensions.height} см, вес {r.card.dimensions.weight ?? "—"} кг</div> : null}
+                          {r.card.characteristics.length ? <div>{r.card.characteristics.map((c) => c.name + ": " + c.value).join(" · ")}</div> : null}
+                        </div>
+                      </div>
+                    ) : null}
                     {r.byWarehouse.length ? <div>Учёт: {r.byWarehouse.map((w) => w.name + ": " + w.qty).join(", ")}</div> : null}
                     {r.byWb.length ? <div>Склады WB: {r.byWb.map((w) => w.name + ": " + w.qty).join(", ")}</div> : null}
                   </td></tr>
