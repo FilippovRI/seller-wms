@@ -13,7 +13,7 @@ export const WB_CATEGORIES = {
   marketplace: { prefix: "https://marketplace-api.wildberries.ru", intervalMs: 500, label: "Маркетплейс" },
   analytics: { prefix: "https://seller-analytics-api.wildberries.ru", intervalMs: 40_000, label: "Аналитика" },
   statistics: { prefix: "https://statistics-api.wildberries.ru", intervalMs: 120_000, label: "Статистика" },
-  supplies: { prefix: "https://supplies-api.wildberries.ru", intervalMs: 15_000, label: "Поставки" },
+  supplies: { prefix: "https://supplies-api.wildberries.ru", intervalMs: 20_000, label: "Поставки" },
   content: { prefix: "https://content-api.wildberries.ru", intervalMs: 3_000, label: "Контент" },
   finance: { prefix: "https://finance-api.wildberries.ru", intervalMs: 120_000, label: "Финансы" },
   common: { prefix: "https://common-api.wildberries.ru", intervalMs: 120_000, label: "Общее" },
@@ -98,7 +98,7 @@ async function doRequest(cat: WbCategory, url: string, init: { method?: string; 
     s.blockedUntil = until; s.lastError = text.slice(0, 300);
     if (isGlobal) { g.blockedUntil = until; g.lastStatus = 429; g.lastError = s.lastError; g.at = s.at; }
     save();
-    throw new HttpError(429, (isGlobal ? "WB global limiter" : "WB лимит") + ": пауза до " + new Date(until).toLocaleString("ru-RU"));
+    throw Object.assign(new HttpError(429, (isGlobal ? "WB global limiter" : "WB лимит") + ": пауза до " + new Date(until).toLocaleString("ru-RU")), { fromWb: true });
   }
   s.lastError = res.ok ? undefined : text.slice(0, 300);
   save();

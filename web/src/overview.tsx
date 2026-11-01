@@ -1,27 +1,39 @@
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { api, useData } from "./api";
+import { daysAgo, fmtDate, fmtDateTime, isoDay } from "./fmt";
+import { PeriodPicker, periodDays, type Period } from "./period";
 
-interface Row { itemId: string | null; sku: string; name: string; own: number; fulfillment: number; transit: number; fboBook: number; ffApi: number; reserved: number; wb: number; toClient: number; fromClient: number; total: number; flags: string[]; byWarehouse: { name: string; type: string; qty: number }[]; byWb: { name: string; qty: number }[]; card?: { nmId: string; photo: string; photoBig: string; brand: string; subject: string; title: string; vendorCode: string; dimensions: { length?: number; width?: number; height?: number; weight?: number } | null; sizes: string[]; characteristics: { name: string; value: string }[] } }
+interface Row { nmId?: string; sold?: number; cover?: number | null; itemId: string | null; sku: string; name: string; own: number; fulfillment: number; transit: number; fboBook: number; ffApi: number; reserved: number; wb: number; toClient: number; fromClient: number; total: number; flags: string[]; byWarehouse: { name: string; type: string; qty: number }[]; byWb: { name: string; qty: number }[]; card?: { nmId: string; photo: string; photoBig: string; brand: string; subject: string; title: string; vendorCode: string; dimensions: { length?: number; width?: number; height?: number; weight?: number } | null; sizes: string[]; characteristics: { name: string; value: string }[] } }
 interface Limit { category: string; label: string; blockedUntil: string | null; nextAt: string | null; lastStatus: number | null; lastError: string | null }
 
 const cols: [keyof Row, string][] = [
   ["wb", "На WB"], ["toClient", "Едет к клиенту"], ["fromClient", "Возврат от клиента"], ["ffApi", "\u0424\u0443\u043b\u0444\u0438\u043b\u043c\u0435\u043d\u0442 (API)"], ["fboBook", "FBO по учёту"],
   ["transit", "В пути"], ["fulfillment", "У фулфилмента"], ["own", "Наши склады"], ["reserved", "Резерв"], ["total", "Итого"],
 ];
-const time = (v: string) => new Date(v).toLocaleString("ru-RU");
+const time = (v: string) => fmtDateTime(v);
+const coverText = (c: number | null | undefined) => c === null || c === undefined ? "—" : c > 999 ? "999+" : String(Math.round(c));
 
 export function OverviewPage() {
-  const { data, error, reload } = useData<{ wbAt: string | null; rows: Row[] }>("/api/overview");
+  const { data, error, reload } = useData<{ wbAt: string | null; rows: Row[]; sales?: Record<string, Record<string, number>>; salesTo?: string | null }>("/api/overview");
+  const [p, setP] = useState<Period>({ from: daysAgo(29), to: isoDay(new Date()) });
   const limits = useData<{ categories: Limit[] }>("/api/wb/limits");
   const [q, setQ] = useState("");
   const [onlyFlags, setOnlyFlags] = useState(false);
   const [open, setOpen] = useState<number | null>(null);
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
+  const [photo, setPhoto] = useState<string | null>(null);
+  useEffect(() => { if (!photo) return; const k = (e: KeyboardEvent) => { if (e.key === "Escape") setPhoto(null); }; window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, [photo]);
   const rows = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return (data?.rows ?? []).filter((r) => (!onlyFlags || r.flags.length) && (!s || (r.name + " " + r.sku).toLowerCase().includes(s)));
-  }, [data, q, onlyFlags]);
+    const days = periodDays(p, "2024-01-01");
+    return (data?.rows ?? []).filter((r) => (!onlyFlags || r.flags.length) && (!s || (r.name + " " + r.sku).toLowerCase().includes(s))).map((r) => {
+      const byDay = (r.nmId && data?.sales?.[r.nmId]) || {};
+      let sold = 0;
+      for (const [d, v] of Object.entries(byDay)) if ((!p.from || d >= p.from) && (!p.to || d <= p.to)) sold += v;
+      return { ...r, sold, cover: sold > 0 ? r.total / (sold / days) : null };
+    });
+  }, [data, q, onlyFlags, p]);
   const sum = (k: keyof Row) => rows.reduce((a, r) => a + (Number(r[k]) || 0), 0);
 
   async function sync() {
@@ -59,8 +71,8 @@ export function OverviewPage() {
     finally { setBusy(false); limits.reload(); }
   }
   function exportCsv() {
-    const head = ["Товар", "Артикул", ...cols.map((c) => c[1]), "Расхождения"];
-    const lines = [head, ...rows.map((r) => [r.name, r.sku, ...cols.map(([k]) => String(r[k])), r.flags.join("; ")])];
+    const head = ["Товар", "Артикул", ...cols.map((c) => c[1]), "Продано за период", "Дней хватит", "Расхождения"];
+    const lines = [head, ...rows.map((r) => [r.name, r.sku, ...cols.map(([k]) => String(r[k])), String(r.sold ?? 0), coverText(r.cover), r.flags.join("; ")])];
     const csv = "\ufeff" + lines.map((l) => l.map((v) => '"' + String(v).replace(/"/g, '""') + '"').join(";")).join("\n");
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
@@ -71,7 +83,8 @@ export function OverviewPage() {
   return (
     <section>
       <h2>Где и сколько</h2>
-      <p className="lead">Остатки WB: {data?.wbAt ? time(data.wbAt) : "ещё не загружены"}. Строки с расхождениями подсвечены, по клику — разбивка по складам.</p>
+      <p className="lead">Остатки WB: {data?.wbAt ? time(data.wbAt) : "ещё не загружены"}. Строки с расхождениями подсвечены, по клику — разбивка по складам. Продажи — по отчётам WB о реализации{data?.salesTo ? " (данные до " + fmtDate(data.salesTo) + ")" : ""}; «Дней хватит» = текущий итог ÷ средние продажи в день за период.</p>
+      <PeriodPicker value={p} onChange={setP} />
       {error ? <div className="error">{error}</div> : null}
       {msg ? <div className="error">{msg}</div> : null}
       <div className="row">
@@ -92,20 +105,22 @@ export function OverviewPage() {
       ) : null}
       <div style={{ overflowX: "auto" }}>
         <table>
-          <thead><tr><th>Товар</th><th>Артикул</th>{cols.map(([, l]) => <th key={l} style={{ textAlign: "right" }}>{l}</th>)}<th>Расхождения</th></tr></thead>
+          <thead><tr><th>Товар</th><th>Артикул</th>{cols.map(([, l]) => <th key={l} style={{ textAlign: "right" }}>{l}</th>)}<th style={{ textAlign: "right" }}>Продано за период</th><th style={{ textAlign: "right" }}>Дней хватит</th><th>Расхождения</th></tr></thead>
           <tbody>
             {rows.map((r, i) => (
               <Fragment key={i}>
                 <tr onClick={() => setOpen(open === i ? null : i)} style={{ cursor: "pointer", background: r.flags.length ? "#fff7e0" : undefined }}>
-                  <td style={{ display: "flex", gap: 8, alignItems: "center" }}>{r.card?.photo ? <img src={r.card.photo} alt="" loading="lazy" style={{ width: 36, height: 48, objectFit: "cover", borderRadius: 4 }} /> : null}<span>{r.name}{r.card ? <><br /><small style={{ color: "#888" }}>{[r.card.brand, r.card.subject, "nm " + r.card.nmId].filter(Boolean).join(" · ")}</small></> : null}</span></td><td>{r.sku}</td>
+                  <td style={{ display: "flex", gap: 8, alignItems: "center" }}>{r.card?.photo ? <img src={r.card.photo} alt="" loading="lazy" onClick={(e) => { e.stopPropagation(); setPhoto(r.card?.photoBig || r.card?.photo || null); }} style={{ cursor: "zoom-in",  width: 36, height: 48, objectFit: "cover", borderRadius: 4 }} /> : null}<span>{r.name}{r.card ? <><br /><small style={{ color: "#888" }}>{[r.card.brand, r.card.subject, "nm " + r.card.nmId].filter(Boolean).join(" · ")}</small></> : null}</span></td><td>{r.sku}</td>
                   {cols.map(([k]) => <td key={k} style={{ textAlign: "right", fontWeight: k === "total" ? 600 : undefined }}>{Number(r[k]).toLocaleString("ru-RU")}</td>)}
+                  <td style={{ textAlign: "right" }}>{(r.sold ?? 0).toLocaleString("ru-RU")}</td>
+                  <td style={{ textAlign: "right", color: r.cover !== null && r.cover !== undefined && r.cover < 14 ? "#c00" : undefined }}>{coverText(r.cover)}</td>
                   <td>{r.flags.join("; ")}</td>
                 </tr>
                 {open === i ? (
-                  <tr><td colSpan={cols.length + 3} style={{ fontSize: 12 }}>
+                  <tr><td colSpan={cols.length + 5} style={{ fontSize: 12 }}>
                     {r.card ? (
                       <div style={{ display: "flex", gap: 12, marginBottom: 6 }}>
-                        {r.card.photoBig ? <a href={r.card.photoBig} target="_blank" rel="noreferrer"><img src={r.card.photo} alt="" style={{ width: 90, borderRadius: 6 }} /></a> : null}
+                        {r.card.photo ? <img src={r.card.photo} alt="" onClick={() => setPhoto(r.card?.photoBig || r.card?.photo || null)} style={{ width: 90, borderRadius: 6, cursor: "zoom-in" }} /> : null}
                         <div>
                           <div><b>{r.card.title}</b> · <a href={"https://www.wildberries.ru/catalog/" + r.card.nmId + "/detail.aspx"} target="_blank" rel="noreferrer">открыть на WB</a></div>
                           <div>Артикул продавца: {r.card.vendorCode} · Размеры: {r.card.sizes.join(", ") || "—"}</div>
@@ -120,10 +135,16 @@ export function OverviewPage() {
                 ) : null}
               </Fragment>
             ))}
-            <tr style={{ fontWeight: 600 }}><td>Итого</td><td>{rows.length} поз.</td>{cols.map(([k]) => <td key={k} style={{ textAlign: "right" }}>{sum(k).toLocaleString("ru-RU")}</td>)}<td /></tr>
+            <tr style={{ fontWeight: 600 }}><td>Итого</td><td>{rows.length} поз.</td>{cols.map(([k]) => <td key={k} style={{ textAlign: "right" }}>{sum(k).toLocaleString("ru-RU")}</td>)}<td style={{ textAlign: "right" }}>{sum("sold").toLocaleString("ru-RU")}</td><td /><td /></tr>
           </tbody>
         </table>
       </div>
+      {photo ? (
+        <div onClick={() => setPhoto(null)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.75)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000, cursor: "zoom-out" }}>
+          <img src={photo} alt="" onClick={(e) => e.stopPropagation()} style={{ maxWidth: "92vw", maxHeight: "92vh", borderRadius: 8, background: "#fff", cursor: "default" }} />
+          <button type="button" aria-label="Закрыть" onClick={() => setPhoto(null)} style={{ position: "fixed", top: 16, right: 20, fontSize: 28, lineHeight: 1, background: "transparent", color: "#fff", border: 0, cursor: "pointer" }}>×</button>
+        </div>
+      ) : null}
     </section>
   );
 }

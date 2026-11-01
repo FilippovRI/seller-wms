@@ -2,6 +2,7 @@ import { FormEvent, useState } from "react";
 import { api, useData } from "./api";
 import { matches, SearchField, useFind } from "./find";
 import { useSession } from "./session";
+import { fmtDate } from "./fmt";
 
 type TokenView = {
   configured: boolean;
@@ -31,7 +32,7 @@ const kindLabel: Record<Company["kind"], string> = {
 
 function tokenLine(token: TokenView | null) {
   if (!token) return "не задан";
-  const until = new Date(token.expiresAt).toLocaleDateString("ru-RU");
+  const until = fmtDate(token.expiresAt);
   return `${token.mask} · ${token.type} · до ${until}${token.warning ? ` · ${token.warning}` : ""}`;
 }
 

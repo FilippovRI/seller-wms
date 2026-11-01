@@ -4,6 +4,7 @@ import { api, useData } from "./api";
 import { matches, SearchField } from "./find";
 import { escapeHtml, printSheet } from "./print";
 import { useSession } from "./session";
+import { fmtDate, fmtDateTime } from "./fmt";
 
 type Item = { id: string; sku: string; name: string; barcode: string };
 type Warehouse = { id: string; name: string; type: string; quantity_accounting?: boolean };
@@ -261,7 +262,7 @@ export function DocumentsPage() {
     doc.responsible_login,
     doc.company_name,
     doc.payload?.lines?.length,
-    new Date(doc.created_at).toLocaleString("ru-RU"),
+    fmtDateTime(doc.created_at),
     ...(doc.payload?.lines ?? []).flatMap((line) => {
       const item = items.data?.items.find((row) => row.id === line.itemId);
       return [item?.sku, item?.name, item?.barcode];
@@ -285,7 +286,7 @@ export function DocumentsPage() {
       editing.fromWarehouseId ? `Откуда: ${warehouse(editing.fromWarehouseId)}` : "",
       editing.toWarehouseId ? `Куда: ${warehouse(editing.toWarehouseId)}` : "",
       editing.basisNumber ? `Основание: ${journalTitle[editing.basisType ?? ""] ?? editing.basisType} № ${editing.basisNumber}` : "",
-      editing.plannedReceiptDate ? `Планируемая дата поступления: ${editing.plannedReceiptDate}` : "",
+      editing.plannedReceiptDate ? `Планируемая дата поступления: ${fmtDate(editing.plannedReceiptDate)}` : "",
     ].filter(Boolean);
     const body = `<table><thead><tr><th>№</th><th>Товар</th><th>Штрихкод</th><th>Ячейка</th><th>Количество</th></tr></thead><tbody>${
       editing.lines.map((line, index) => {
@@ -446,7 +447,7 @@ export function DocumentsPage() {
                   {journal === "receipt" ? <td>{doc.task?.text ?? "0/2"}</td> : null}
                   <td>{doc.responsible_login || "—"}</td>
                   <td>{doc.payload?.lines?.length ?? 0}</td>
-                  <td>{new Date(doc.created_at).toLocaleString("ru-RU")}</td>
+                  <td>{fmtDateTime(doc.created_at)}</td>
                 </tr>
               ))}
             </tbody>

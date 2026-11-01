@@ -82,6 +82,7 @@ export async function overview(q: Queryable, orgId: string) {
     const key = id ?? "wb:" + (w.vendorCode || w.nmId || w.barcode);
     let r = map.get(key);
     if (!r) { r = blank(null, w.vendorCode, w.vendorCode || w.nmId); r.flags.push("нет РІ номенклатуре"); map.set(key, r); }
+    if (!r.nmId && w.nmId) r.nmId = w.nmId;
     r.wb = num(r.wb) + w.quantity; r.toClient = num(r.toClient) + w.toClient; r.fromClient = num(r.fromClient) + w.fromClient;
     if (w.quantity) r.byWb.push({ name: w.warehouse, qty: w.quantity });
   }
@@ -96,11 +97,30 @@ export async function overview(q: Queryable, orgId: string) {
   const byItem = new Map(Object.values(cards).filter((c) => c.itemId).map((c) => [c.itemId!, c]));
   const rows = [...map.values()].map((r) => {
     const card = (r.itemId ? byItem.get(String(r.itemId)) : undefined) ?? Object.values(cards).find((c) => c.vendorCode && c.vendorCode === r.sku);
-    if (card) { r.card = { nmId: card.nmId, photo: card.photo, photoBig: card.photoBig, brand: card.brand, subject: card.subject, title: card.title, vendorCode: card.vendorCode, dimensions: card.dimensions, sizes: card.sizes.map((s) => s.techSize || s.wbSize).filter(Boolean), characteristics: card.characteristics.slice(0, 12) }; if (!r.itemId) r.name = card.title || r.name; }
+    if (card) { r.nmId = card.nmId; r.card = { nmId: card.nmId, photo: card.photo, photoBig: card.photoBig, brand: card.brand, subject: card.subject, title: card.title, vendorCode: card.vendorCode, dimensions: card.dimensions, sizes: card.sizes.map((s) => s.techSize || s.wbSize).filter(Boolean), characteristics: card.characteristics.slice(0, 12) }; if (!r.itemId) r.name = card.title || r.name; }
     if (snap && r.itemId && num(r.fboBook) !== num(r.wb)) r.flags.push("учёт FBO ≠ WB: " + (num(r.wb) - num(r.fboBook)));
     r.total = num(r.own) + num(r.fulfillment) + num(r.ffApi) + num(r.transit) + num(r.wb) + num(r.toClient) + num(r.fromClient);
     return r;
   }).filter((r) => num(r.total) || num(r.fboBook) || r.flags.length);
   rows.sort((a, b) => str(a.name).localeCompare(str(b.name), "ru"));
-  return { wbAt: snap?.at ?? null, rows };
+  return { wbAt: snap?.at ?? null, rows, ...salesByDay() };
+}
+
+/** Продажи WB по дням из отчётов о реализации: nmId -> { yyyy-mm-dd: продажи минус возвраты }, за последние 400 дней. */
+export function salesByDay() {
+  const out: Record<string, Record<string, number>> = {};
+  let rr: { at?: string; rows?: Row[] } = {};
+  try { const f = join(process.cwd(), "data", "wb-realization.json"); if (existsSync(f)) rr = JSON.parse(readFileSync(f, "utf8")); } catch { /* нет данных */ }
+  const min = new Date(Date.now() - 400 * 86400000).toISOString().slice(0, 10);
+  let maxDate = "";
+  for (const x of rr.rows ?? []) {
+    const doc = str(x.doc ?? x.docTypeName).toLowerCase();
+    const sign = doc.startsWith("\u043f\u0440\u043e\u0434\u0430\u0436") ? 1 : doc.startsWith("\u0432\u043e\u0437\u0432\u0440\u0430\u0442") ? -1 : 0;
+    const date = str(x.date ?? x.rrDate).slice(0, 10), nm = str(x.nmId), qty = num(x.qty ?? x.quantity);
+    if (!sign || !nm || !qty || date < min) continue;
+    const m = (out[nm] ??= {});
+    m[date] = (m[date] ?? 0) + sign * qty;
+    if (date > maxDate) maxDate = date;
+  }
+  return { sales: out, salesAt: rr.at ?? null, salesTo: maxDate || null };
 }

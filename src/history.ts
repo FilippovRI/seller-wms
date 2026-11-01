@@ -25,11 +25,20 @@ function start(name: string, fn: (p: (s: string) => void) => Promise<string>) {
 
 /** Запрос к WB, ждущий своей очереди: лимитер сам решает, когда можно слать. */
 async function wb(url: string, token: string, body?: unknown) {
-  for (let i = 0; i < 60; i++) {
-    try { return await wbRequest(url, { method: body ? "POST" : "GET", token, body }); }
-    catch (e) { if (e instanceof HttpError && e.status === 429) { await sleep(30_000); continue; } throw e; }
+  let netFails = 0;
+  for (let i = 0; i < 200; i++) {
+    try { const r = await wbRequest(url, { method: body ? "POST" : "GET", token, body }); netFails = 0; return r; }
+    catch (e) {
+      if (e instanceof HttpError && e.status === 429) { await sleep((e as { fromWb?: boolean }).fromWb ? 120_000 : 30_000); continue; }
+      const msg = e instanceof Error ? e.message + " " + String((e as { cause?: { code?: string } }).cause?.code ?? "") : String(e);
+      if ((!(e instanceof HttpError) || e.status === 502) && /fetch failed|timeout|ECONN|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|UND_ERR|socket|network|aborted/i.test(msg)) {
+        if (++netFails >= 5) throw new Error("WB: \u043d\u0435\u0442 \u0441\u0432\u044f\u0437\u0438 (5 \u043f\u043e\u043f\u044b\u0442\u043e\u043a \u043f\u043e\u0434\u0440\u044f\u0434): " + msg);
+        await sleep(60_000); continue;
+      }
+      throw e;
+    }
   }
-  throw new HttpError(429, "WB: очередь не освободилась");
+  throw new HttpError(429, "WB: too many retries");
 }
 
 async function wbToken(q: Queryable, orgId: string) {

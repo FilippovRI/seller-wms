@@ -5,6 +5,7 @@ import { journals } from "./documents";
 import { matches, SearchField } from "./find";
 import { printLabels, type LabelFormat } from "./print";
 import { useSession } from "./session";
+import { fmtDateTime } from "./fmt";
 
 type SupplierProduct = { id: string; supplier_id: string; supplier_name: string; sku: string; name: string; barcode: string };
 type MarketplaceProduct = { id: string; platform: string; article: string; title: string; description: string; barcode: string };
@@ -550,7 +551,7 @@ export function TasksPage() {
               <td>{task.action === "count" ? "Подсчёт" : task.action === "placement" ? "Размещение" : task.type}</td>
               <td>{task.status === "open" ? "Открыто" : task.status === "done" ? "Выполнено" : task.status}</td>
               <td>{task.payload.lines.map((line) => `${line.sku} ${line.confirmedQty}/${line.qty} @ ${line.locationBarcode}`).join(", ")}</td>
-              <td>{new Date(task.created_at).toLocaleString("ru-RU")}</td>
+              <td>{fmtDateTime(task.created_at)}</td>
             </tr>
           ))}
         </tbody>
@@ -786,7 +787,7 @@ export function TrackerPage() {
         <tbody>
           {data?.items.filter((item) => matches(trackerQuery, [item.title, item.description, kindLabel[item.kind], statusLabel[item.status]])).map((item) => (
             <tr key={item.id}>
-              <td>{new Date(item.created_at).toLocaleString("ru-RU")}</td>
+              <td>{fmtDateTime(item.created_at)}</td>
               <td><span className="tag">{kindLabel[item.kind]}</span></td>
               <td>{statusLabel[item.status]}</td>
               <td><b>{item.title}</b><div>{item.description}</div></td>

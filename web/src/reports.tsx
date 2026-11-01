@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, useData } from "./api";
 import { escapeHtml, printSheet } from "./print";
+import { fmtDate, fmtDateTime } from "./fmt";
 
 interface ReportRow {
   party: string;
@@ -45,9 +46,9 @@ export function StatementPage({ kind }: { kind: keyof typeof titles }) {
 
   function print() {
     const body = `<table><thead><tr><th>${copy.party}</th><th>Документ</th><th>Дата</th><th>Товар</th><th>${copy.incoming}</th><th>${copy.outgoing}</th><th>Ответственный</th></tr></thead><tbody>${
-      rows.map((row) => `<tr><td>${escapeHtml(row.party)}</td><td>${escapeHtml(row.typeLabel)} № ${row.number}</td><td>${escapeHtml(new Date(row.date).toLocaleString("ru-RU"))}</td><td>${escapeHtml(`${row.sku} ${row.name}`)}</td><td>${row.incoming || ""}</td><td>${row.outgoing || ""}</td><td>${escapeHtml(row.responsible ?? "")}</td></tr>`).join("")
+      rows.map((row) => `<tr><td>${escapeHtml(row.party)}</td><td>${escapeHtml(row.typeLabel)} № ${row.number}</td><td>${escapeHtml(fmtDateTime(row.date))}</td><td>${escapeHtml(`${row.sku} ${row.name}`)}</td><td>${row.incoming || ""}</td><td>${row.outgoing || ""}</td><td>${escapeHtml(row.responsible ?? "")}</td></tr>`).join("")
     }</tbody></table><p>Итого ${copy.incoming.toLowerCase()}: ${incoming}. ${copy.outgoing}: ${outgoing}.</p>`;
-    const period = [from ? `с ${from}` : "", to ? `по ${to}` : ""].filter(Boolean).join(" ");
+    const period = [from ? `с ${fmtDate(from)}` : "", to ? `по ${fmtDate(to)}` : ""].filter(Boolean).join(" ");
     printSheet(copy.heading, [period || "За весь период"], body);
   }
 
@@ -70,7 +71,7 @@ export function StatementPage({ kind }: { kind: keyof typeof titles }) {
             <tr key={`${row.documentId}-${index}`}>
               <td>{row.party}</td>
               <td>{row.typeLabel} № {row.number}</td>
-              <td>{new Date(row.date).toLocaleString("ru-RU")}</td>
+              <td>{fmtDateTime(row.date)}</td>
               <td>{row.sku} · {row.name}</td>
               <td>{row.incoming || ""}</td>
               <td>{row.outgoing || ""}</td>
