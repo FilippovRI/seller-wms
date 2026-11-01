@@ -3,12 +3,12 @@ import { api, useData } from "./api";
 import { daysAgo, fmtDate, fmtDateTime, isoDay } from "./fmt";
 import { PeriodPicker, periodDays, type Period } from "./period";
 
-interface Row { nmId?: string; sold?: number; cover?: number | null; itemId: string | null; sku: string; name: string; own: number; fulfillment: number; transit: number; fboBook: number; ffApi: number; reserved: number; wb: number; toClient: number; fromClient: number; total: number; flags: string[]; byWarehouse: { name: string; type: string; qty: number }[]; byWb: { name: string; qty: number }[]; card?: { nmId: string; photo: string; photoBig: string; brand: string; subject: string; title: string; vendorCode: string; dimensions: { length?: number; width?: number; height?: number; weight?: number } | null; sizes: string[]; characteristics: { name: string; value: string }[] } }
+interface Row { nmId?: string; sold?: number; cover?: number | null; itemId: string | null; sku: string; name: string; own: number; fulfillment: number; transit: number; fboBook: number; ffApi: number; reserved: number; wb: number; toClient: number; fromClient: number; total: number; nvrsk?: number; manual?: number | null; manualDiff?: number | null; flags: string[]; byWarehouse: { name: string; type: string; qty: number }[]; byWb: { name: string; qty: number }[]; card?: { nmId: string; photo: string; photoBig: string; brand: string; subject: string; title: string; vendorCode: string; dimensions: { length?: number; width?: number; height?: number; weight?: number } | null; sizes: string[]; characteristics: { name: string; value: string }[] } }
 interface Limit { category: string; label: string; blockedUntil: string | null; nextAt: string | null; lastStatus: number | null; lastError: string | null }
 
 const cols: [keyof Row, string][] = [
   ["wb", "На WB"], ["toClient", "Едет к клиенту"], ["fromClient", "Возврат от клиента"], ["ffApi", "\u0424\u0443\u043b\u0444\u0438\u043b\u043c\u0435\u043d\u0442 (API)"], ["fboBook", "FBO по учёту"],
-  ["transit", "В пути"], ["fulfillment", "У фулфилмента"], ["own", "Наши склады"], ["reserved", "Резерв"], ["total", "Итого"],
+  ["transit", "В пути"], ["fulfillment", "У фулфилмента"], ["own", "Наши склады"], ["reserved", "Резерв"], ["nvrsk", "\u041d\u0412\u0420\u0421\u041a"], ["total", "Итого"], ["manual", "\u0420\u0443\u0447\u043d\u043e\u0439 \u0443\u0447\u0451\u0442"], ["manualDiff", "\u0418\u0442\u043e\u0433\u043e \u2212 \u0440\u0443\u0447\u043d\u043e\u0439"],
 ];
 const time = (v: string) => fmtDateTime(v);
 const coverText = (c: number | null | undefined) => c === null || c === undefined ? "—" : c > 999 ? "999+" : String(Math.round(c));

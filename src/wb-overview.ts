@@ -26,6 +26,11 @@ async function wbToken(q: Queryable, orgId: string) {
   return t;
 }
 
+/** Ручной учёт из Excel (лист Остатки): data/manual-stock.json */
+export function manualStock(): { sku: string; barcode: string; nmId: string; remainder: number }[] {
+  try { const f = join(process.cwd(), "data", "manual-stock.json"); return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : []; } catch { return []; }
+}
+
 /** Остатки на склаРґах WB через Аналитику (supplier/stocks отключён 23.06.2026). Нужен персональный/сервисный токен СЃ категорией "Аналитика". */
 export async function syncWbStocks(q: Queryable, orgId: string) {
   const token = await wbToken(q, orgId);
@@ -62,7 +67,7 @@ export async function overview(q: Queryable, orgId: string) {
   const cards = wbCards();
   const mp = await q.query<{ item_id: string; article: string }>("SELECT item_id, article FROM marketplace_products WHERE organization_id = $1 AND platform = 'wildberries'", [orgId]);
   type R = Row & { flags: string[]; byWarehouse: Row[]; byWb: Row[] };
-  const blank = (itemId: string | null, sku: string, name: string): R => ({ itemId, sku, name, own: 0, fulfillment: 0, transit: 0, fboBook: 0, ffApi: 0, reserved: 0, wb: 0, toClient: 0, fromClient: 0, flags: [], byWarehouse: [], byWb: [] });
+  const blank = (itemId: string | null, sku: string, name: string): R => ({ itemId, sku, name, own: 0, fulfillment: 0, transit: 0, fboBook: 0, ffApi: 0, reserved: 0, wb: 0, toClient: 0, fromClient: 0, nvrsk: 0, manual: null, manualDiff: null, flags: [], byWarehouse: [], byWb: [] });
   const map = new Map<string, R>();
   const keys = new Map<string, string>();
   for (const i of items.rows) {
@@ -75,6 +80,7 @@ export async function overview(q: Queryable, orgId: string) {
     const qty = num(b.on_hand);
     const f = b.type === "own" ? "own" : b.type === "fulfillment" ? "fulfillment" : b.type === "transit" ? "transit" : "fboBook";
     r[f] = num(r[f]) + qty; r.reserved = num(r.reserved) + num(b.reserved);
+    if (b.wname === "\u041d\u0412\u0420\u0421\u041a") r.nvrsk = num(r.nvrsk) + qty;
     r.byWarehouse.push({ name: b.wname, type: b.type, qty });
   }
   for (const w of snap?.rows ?? []) {
@@ -94,12 +100,16 @@ export async function overview(q: Queryable, orgId: string) {
     if (!r) { r = blank(id ?? null, x.article, x.name); if (!id) r.flags.push("\u043d\u0435\u0442 \u0432 \u043d\u043e\u043c\u0435\u043d\u043a\u043b\u0430\u0442\u0443\u0440\u0435 (\u0424\u0424)"); map.set(key, r); }
     r.ffApi = num(r.ffApi) + x.count;
   }
+  const manual = new Map<string, number>();
+  for (const m of manualStock()) { const id = keys.get(m.barcode) || keys.get(m.sku) || keys.get(m.nmId); if (id) manual.set(id, (manual.get(id) ?? 0) + num(m.remainder)); }
   const byItem = new Map(Object.values(cards).filter((c) => c.itemId).map((c) => [c.itemId!, c]));
   const rows = [...map.values()].map((r) => {
     const card = (r.itemId ? byItem.get(String(r.itemId)) : undefined) ?? Object.values(cards).find((c) => c.vendorCode && c.vendorCode === r.sku);
     if (card) { r.nmId = card.nmId; r.card = { nmId: card.nmId, photo: card.photo, photoBig: card.photoBig, brand: card.brand, subject: card.subject, title: card.title, vendorCode: card.vendorCode, dimensions: card.dimensions, sizes: card.sizes.map((s) => s.techSize || s.wbSize).filter(Boolean), characteristics: card.characteristics.slice(0, 12) }; if (!r.itemId) r.name = card.title || r.name; }
     if (snap && r.itemId && num(r.fboBook) !== num(r.wb)) r.flags.push("учёт FBO ≠ WB: " + (num(r.wb) - num(r.fboBook)));
     r.total = num(r.own) + num(r.fulfillment) + num(r.ffApi) + num(r.transit) + num(r.wb) + num(r.toClient) + num(r.fromClient);
+    const mq = r.itemId ? manual.get(String(r.itemId)) : undefined;
+    if (mq !== undefined) { r.manual = mq; r.manualDiff = num(r.total) - mq; }
     return r;
   }).filter((r) => num(r.total) || num(r.fboBook) || r.flags.length);
   rows.sort((a, b) => str(a.name).localeCompare(str(b.name), "ru"));
