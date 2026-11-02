@@ -3,6 +3,7 @@ import { api, useData } from "./api";
 import { fmtDate, daysAgo, isoDay } from "./fmt";
 import { inPeriod, PeriodPicker, type Period } from "./period";
 import { FbsBox } from "./fbs";
+import { useSession } from "./session";
 
 type Job = { running: boolean; progress: string; error: string; at: string };
 type R = Record<string, string | number | undefined>;
@@ -55,13 +56,15 @@ export function HistoryPage() {
   const sup = (data?.supplies.rows ?? []).filter((r) => inPeriod(p, r.createDate));
   const ff = (data?.ff.rows ?? []).filter((r) => inPeriod(p, r.date));
   const weeks = (data?.weeks.rows ?? []).filter((r) => inPeriod(p, r.to));
+  const isManager = useSession()?.role === "manager";
+  const cut = <T,>(m: T[]): T[] => (isManager ? m.slice(0, 4) : m);
   const tot = (rows: R[], k: string) => rows.reduce((a, r) => a + (Number(r[k]) || 0), 0);
   return (
     <div>
       <h1>История отгрузок и отчёты WB</h1>
       <p style={{ color: "#888" }}>Загрузки идут в фоне и соблюдают лимиты WB, отчёты WB могут грузиться несколько минут. {msg}</p>
       <PeriodPicker value={p} onChange={setP} />
-      <BackupBox />
+      {!isManager && <BackupBox />}
       <FbsBox />
 
       <h2>Поставки WB</h2>
@@ -78,10 +81,10 @@ export function HistoryPage() {
 
       <h2>Отчёты о реализации</h2>
       <button onClick={() => run("/api/history/wb-daily")}>Заказы, продажи и остатки WB (ежедневно 06:00 МСК)</button> <small>{job("daily")}</small><br />
-<button onClick={() => run("/api/history/wb-realization")}>Загрузить отчёты WB о реализации</button> <small>{job("rr")}</small>
-      <Table head={["Период", "Отчёт", "Продажи, шт", "Возвраты, шт", "К перечислению", "Логистика", "Хранение", "Штрафы", "Удержания", "Приёмка", "Итого"]}
-        total={["Итого", weeks.length + " отч.", ...["sales", "returns", "pay", "delivery", "storage", "penalty", "deduction", "acceptance", "total"].map((k) => tot(weeks, k))]}
-        rows={weeks.map((r) => [d(r.from) + " – " + d(r.to), String(r.report), Number(r.sales), Number(r.returns), Number(r.pay), Number(r.delivery), Number(r.storage), Number(r.penalty), Number(r.deduction), Number(r.acceptance), Number(r.total)])} />
+{!isManager && <><button onClick={() => run("/api/history/wb-realization")}>Загрузить отчёты WB о реализации</button> <small>{job("rr")}</small></>}
+      <Table head={cut(["Период", "Отчёт", "Продажи, шт", "Возвраты, шт", "К перечислению", "Логистика", "Хранение", "Штрафы", "Удержания", "Приёмка", "Итого"])}
+        total={cut(["Итого", weeks.length + " отч.", ...["sales", "returns", "pay", "delivery", "storage", "penalty", "deduction", "acceptance", "total"].map((k) => tot(weeks, k))])}
+        rows={weeks.map((r) => cut([d(r.from) + " – " + d(r.to), String(r.report), Number(r.sales), Number(r.returns), Number(r.pay), Number(r.delivery), Number(r.storage), Number(r.penalty), Number(r.deduction), Number(r.acceptance), Number(r.total)]))} />
     </div>
   );
 }
