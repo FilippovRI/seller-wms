@@ -669,11 +669,12 @@ export function MarketPage() {
         });
       }}>
         <strong>Заказ FBS</strong>
-        <label>Кабинет<select name="accountId">{accounts.data?.accounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}</select></label>
+        <label>Кабинет<select name="accountId">{accounts.data?.accounts.filter((account) => account.platform !== "wildberries").map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}</select></label>
         <label>Номер<input name="externalId" required /></label>
         <label>SKU<input name="sku" required /></label>
         <label>Количество<input name="qty" type="number" min="1" required /></label>
         <button>Зарезервировать</button>
+        <small>{"WB FBS теперь через автосписание"}</small>
       </form>
       <div className="panel">
         <button onClick={() => void run(async () => {

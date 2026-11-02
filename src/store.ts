@@ -570,6 +570,7 @@ async function refreshSupplyStatus(q: Queryable, supplyId: string) {
 
 export async function importAccountOrders(q: Queryable, orgId: string, accountId: string, userId?: string | null) {
   const account = await withCompanyWbToken(q, orgId, await accountById(q, orgId, accountId));
+  if (account.platform === "wildberries") throw new HttpError(400, "WB FBS теперь через автосписание (История → Автосписание FBS WB)");
   if (!account.enabled) throw new HttpError(400, "Площадка ещё не подключена");
   const remote = account.mode === "live" ? await pullLiveOrders(account) : await pullMockOrders(q, account.id);
   const imported = [];

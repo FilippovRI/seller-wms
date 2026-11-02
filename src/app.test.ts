@@ -167,7 +167,7 @@ describe("контур селлера", () => {
     await call("PATCH", `/api/marketplace/accounts/${ID.wb}`, { enabled: true });
     await call("POST", `/api/marketplace/accounts/${ID.wb}/inbox`, { externalId: "WB-1", lines: [{ sku: "WATER", qty: 1 }] });
     const wb = await call("POST", `/api/marketplace/accounts/${ID.wb}/import`);
-    expect(wb.body.orders[0].status).toBe("reserved");
+    expect(wb.status).toBe(400);
     const wbPush = await call("POST", `/api/marketplace/accounts/${ID.wb}/push`);
     expect(wbPush.body.payload.stocks[0].amount).toBe(0);
 
