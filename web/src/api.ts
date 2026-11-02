@@ -47,3 +47,15 @@ export function useData<T>(path: string | null) {
 
   return { data, error, setError, loading, reload };
 }
+
+/** Скачивание файла (xlsx и т.п.) с сервера с учётом базового пути. */
+export async function download(path: string, fallbackName: string) {
+  const r = await fetch(API_BASE + path, { credentials: "include" });
+  if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error((d as { error?: string }).error ?? "Ошибка загрузки"); }
+  const cd = r.headers.get("content-disposition") ?? "";
+  const m = /filename\*=UTF-8''([^;]+)/.exec(cd);
+  const name = m ? decodeURIComponent(m[1]) : fallbackName;
+  const url = URL.createObjectURL(await r.blob());
+  const a = document.createElement("a"); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}

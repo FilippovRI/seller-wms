@@ -14,6 +14,7 @@ import { HistoryPage } from "./history";
 import { MoneyPage } from "./money";
 import { MarkingPage } from "./marking";
 import { FfReconcilePage } from "./ff-reconcile";
+import { SupplyPlanPage } from "./supply-plan";
 import { SessionContext, type SessionUser } from "./session";
 import { APP_VERSION } from "../../src/version.js";
 
@@ -28,9 +29,12 @@ const catalogLinks: LinkItem[] = [
   ["/employees", "Сотрудники склада"],
 ];
 
+const MGR_ONLY = new Set(["/supply-plan", "/acceptance"]);
+
 const reportLinks: LinkItem[] = [
   ["/overview", "Где и сколько"], ["/history", "\u0418\u0441\u0442\u043e\u0440\u0438\u044f"], ["/money", "\u0414\u0435\u043d\u044c\u0433\u0438"], ["/marking", "\u0427\u0435\u0441\u0442\u043d\u044b\u0439 \u0437\u043d\u0430\u043a"], ["/ff-reconcile", "\u0421\u0432\u0435\u0440\u043a\u0430 \u0424\u0424"],
   ["/stock", "Остатки"],
+  ["/supply-plan", "Планирование поставок"],
   ["/reports/suppliers", "Ведомость по поставщикам"],
   ["/reports/shipments", "Ведомость по отгрузкам"],
 ];
@@ -93,7 +97,7 @@ function Shell({ user, onLogout }: { user: SessionUser; onLogout: () => void }) 
     : [
         { title: "Справочники", links: catalogLinks },
         { title: "Документы", links: documentLinks },
-        { title: "Отчеты", links: user.role === "warehouse" || user.role === "manager" ? [...reportLinks.filter(([to]) => to !== "/money"), ...(user.role === "manager" ? [["/market", "Маркетплейсы"] as LinkItem] : [])] : user.role === "admin" || user.role === "manager" ? [...reportLinks, ["/market", "Маркетплейсы"] as LinkItem] : reportLinks },
+        { title: "Отчеты", links: user.role === "warehouse" || user.role === "manager" ? [...reportLinks.filter(([to]) => to !== "/money" && (user.role === "manager" || !MGR_ONLY.has(to))), ...(user.role === "manager" ? [["/market", "Маркетплейсы"] as LinkItem] : [])] : user.role === "admin" || user.role === "manager" ? [...reportLinks, ["/market", "Маркетплейсы"] as LinkItem] : reportLinks },
         ...(user.role === "admin" ? [{ title: "Администрирование", links: adminLinks }] : []),
       ]
   ).map((section) => ({ ...section, links: shown(user, section.links) })).filter((section) => section.links.length > 0);
@@ -193,6 +197,7 @@ function Shell({ user, onLogout }: { user: SessionUser; onLogout: () => void }) 
           <Route path="/stock" element={gate(user, "/stock", user.role !== "fulfillment", <StockPage />)} />
             <Route path="/reports/suppliers" element={gate(user, "/reports/suppliers", user.role !== "fulfillment", <StatementPage kind="suppliers" />)} />
             <Route path="/reports/shipments" element={gate(user, "/reports/shipments", user.role !== "fulfillment", <StatementPage kind="shipments" />)} />
+            <Route path="/supply-plan" element={gate(user, "/supply-plan", user.role === "admin" || user.role === "manager", <SupplyPlanPage />)} />
             <Route path="/market" element={gate(user, "/market", user.role === "admin" || user.role === "manager", <MarketPage />)} />
             <Route path="/admin/users" element={gate(user, "/admin/users", user.role === "admin", <UsersPage />)} />
             <Route path="/admin/tokens" element={gate(user, "/admin/tokens", user.role === "admin", <TokensPage />)} />

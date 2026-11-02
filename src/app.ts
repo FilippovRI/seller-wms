@@ -15,7 +15,7 @@ import { backupState, runBackup, scheduleBackup } from "./backup.js";
 import { importCodes, marking, setStatus } from "./marking.js";
 import { history, startFfShipments, startWbSupplies, startWbRealization } from "./history.js";
 import { ffConfig, setFfConfig, syncFfStocks } from "./ff-celicom.js";
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
 import { fbsAvailable, StockError } from "./domain/stock.js";
 import type { Db } from "./db.js";
@@ -40,6 +40,8 @@ import { assertMoney, isMoneyPath, isUnlocked, lockMoney, lockStatus, setMoneyPa
 import { partyStatement } from "./reports.js";
 import { searchCatalog } from "./search.js";
 import { ensureUsers, seedIfEmpty } from "./seed.js";
+import { loadPlanData, PLAN_HEAD, planRow, supplyPlan } from "./supply-plan.js";
+import { xlsx, ruDate } from "./xlsx.js";
 import {
   assertOwnFulfillment,
   closeSession,
@@ -1119,6 +1121,26 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
   app.post("/api/ff/stocks/sync", async () => syncFfStocks());
   app.post("/api/wb/cards/sync", async () => db.tx(async (q) => syncWbCards(q, orgId)));
   app.get("/api/overview", async () => db.tx(async (q) => overview(q, orgId)));
+
+  const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+  const sendXlsx = (reply: FastifyReply, name: string, data: Buffer) => reply.header("content-type", XLSX)
+    .header("content-disposition", `attachment; filename="${encodeURIComponent(name)}"; filename*=UTF-8''${encodeURIComponent(name)}`).send(data);
+  const planOf = async (request: FastifyRequest) => {
+    const qs = (request.query ?? {}) as Record<string, string>;
+    const ov = await db.tx(async (q) => overview(q, orgId));
+    const items = (ov.rows as Record<string, unknown>[]).filter((r) => r.nmId).map((r) => ({ nmId: String(r.nmId), sku: String(r.sku ?? ""), name: String(r.name ?? ""),
+      own: Number(r.own) || 0, ff: Number(r.ffApi) || Number(r.fulfillment) || 0 }));
+    return supplyPlan({ ...loadPlanData(), items, today: new Date().toISOString().slice(0, 10), days: Number(qs.days) || 30, target: Number(qs.target) || 30 });
+  };
+  app.get("/api/supply-plan", async (request) => planOf(request));
+  app.get("/api/supply-plan/xlsx", async (request, reply) => {
+    const p = await planOf(request);
+    const head = [`Планирование поставок WB: продажи ${ruDate(p.from)}–${ruDate(p.to)} (${p.days} дн.), целевой запас ${p.target} дн.${p.stockEstimated ? "; остаток WB по складам — оценка" : ""}`];
+    return sendXlsx(reply, `План поставок ${ruDate(p.to)}.xlsx`, xlsx([
+      { name: "План поставок", rows: [PLAN_HEAD, ...p.rows.map(planRow), [], head], widths: [16, 40, 12, 24, 12, 10, 12, 10, 10, 14, 10, 12, 12] },
+      { name: "По товарам", rows: [["Артикул", "Наименование", "nmId", "Рекомендуется всего, шт", "Остаток ФФ, шт", "Остаток НВРСК, шт"], ...p.items.map((x) => [x.sku, x.name, x.nmId, x.need, x.ff, x.own])], widths: [16, 40, 12, 14, 12, 12] },
+    ]));
+  });
 
   app.get("/api/marketplace/orders", async () => {
     const rows = await db.query(
