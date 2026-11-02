@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "./api";
+import { api, useData } from "./api";
 import { daysAgo, fmtDate, isoDay } from "./fmt";
 
 type Cat = "fulfillment" | "logistics" | "purchase" | "other";
@@ -13,7 +13,7 @@ interface M {
 const n = (v: unknown) => { const x = Number(v); return v === null || v === undefined || !Number.isFinite(x) ? "—" : x.toLocaleString("ru-RU", { maximumFractionDigits: 2 }); };
 const R = { textAlign: "right" as const };
 
-export function MoneyPage() {
+function MoneyData({ onLock }: { onLock: () => void }) {
   const [from, setFrom] = useState(daysAgo(30));
   const [to, setTo] = useState(isoDay(new Date()));
   const [m, setM] = useState<M | null>(null);
@@ -27,6 +27,7 @@ export function MoneyPage() {
   return (
     <section>
       <h1>Деньги</h1>
+      <button onClick={onLock} style={{ float: "right" }}>{"\u0417\u0430\u0431\u043b\u043e\u043a\u0438\u0440\u043e\u0432\u0430\u0442\u044c"}</button>
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
         Период: <input type="date" value={from} onChange={(x) => setFrom(x.target.value)} /> — <input type="date" value={to} onChange={(x) => setTo(x.target.value)} />
         {(["profit", "payouts", "expenses", "cost"] as const).map((t) => <button key={t} onClick={() => setTab(t)} style={{ fontWeight: tab === t ? 700 : 400 }}>{{ profit: "Прибыль по товарам", payouts: "Выплаты WB", expenses: "Расходы", cost: "Себестоимость" }[t]}</button>)}
@@ -69,6 +70,62 @@ export function MoneyPage() {
           ) : null}
         </>
       ) : <p>Загрузка…</p>}
+    </section>
+  );
+}
+
+
+interface Lock { configured: boolean; unlocked: boolean; canSet: boolean; lockedUntil: string | null; idleMinutes: number }
+export function MoneyPage() {
+  const s = useData<Lock>("/api/money-lock");
+  const [pw, setPw] = useState("");
+  const [pw2, setPw2] = useState("");
+  const [old, setOld] = useState("");
+  const [msg, setMsg] = useState("");
+  const post = async (url: string, body: Record<string, string>) => {
+    setMsg("");
+    try { await api(url, { method: "POST", body: JSON.stringify(body) }); setPw(""); setPw2(""); setOld(""); s.reload(); return true; }
+    catch (e) { setMsg(e instanceof Error ? e.message : "\u041e\u0448\u0438\u0431\u043a\u0430"); return false; }
+  };
+  const lock = () => void post("/api/money-lock/lock", {});
+  const d = s.data;
+  if (!d) return <section><h1>{"\u0414\u0435\u043d\u044c\u0433\u0438"}</h1>{s.error ? <p style={{ color: "#c00" }}>{s.error}</p> : null}</section>;
+  if (d.unlocked) return (
+    <>
+      <MoneyData onLock={lock} />
+      {d.canSet ? (
+        <details style={{ marginTop: 16 }}><summary>{"\u0421\u043c\u0435\u043d\u0438\u0442\u044c \u043f\u0430\u0440\u043e\u043b\u044c \u0440\u0430\u0437\u0434\u0435\u043b\u0430 \u00ab\u0414\u0435\u043d\u044c\u0433\u0438\u00bb"}</summary>
+          <form onSubmit={(e) => { e.preventDefault(); if (pw !== pw2) { setMsg("\u041f\u0430\u0440\u043e\u043b\u0438 \u043d\u0435 \u0441\u043e\u0432\u043f\u0430\u0434\u0430\u044e\u0442"); return; } void post("/api/money-lock/password", { oldPassword: old, password: pw }); }}>
+            <input type="password" autoComplete="current-password" placeholder={"\u0421\u0442\u0430\u0440\u044b\u0439 \u043f\u0430\u0440\u043e\u043b\u044c"} value={old} onChange={(e) => setOld(e.target.value)} />{" "}
+            <input type="password" autoComplete="new-password" placeholder={"\u041d\u043e\u0432\u044b\u0439 \u043f\u0430\u0440\u043e\u043b\u044c (\u043e\u0442 6 \u0441\u0438\u043c\u0432\u043e\u043b\u043e\u0432)"} value={pw} onChange={(e) => setPw(e.target.value)} />{" "}
+            <input type="password" autoComplete="new-password" placeholder={"\u041f\u043e\u0432\u0442\u043e\u0440\u0438\u0442\u0435"} value={pw2} onChange={(e) => setPw2(e.target.value)} />{" "}
+            <button>{"\u0421\u043c\u0435\u043d\u0438\u0442\u044c"}</button> <small style={{ color: "#c00" }}>{msg}</small>
+          </form>
+        </details>
+      ) : null}
+    </>
+  );
+  return (
+    <section>
+      <h1>{"\u0414\u0435\u043d\u044c\u0433\u0438"}</h1>
+      {!d.configured ? (
+        d.canSet ? (
+          <form onSubmit={(e) => { e.preventDefault(); if (pw !== pw2) { setMsg("\u041f\u0430\u0440\u043e\u043b\u0438 \u043d\u0435 \u0441\u043e\u0432\u043f\u0430\u0434\u0430\u044e\u0442"); return; } void post("/api/money-lock/password", { password: pw }); }}>
+            <p>{"\u0420\u0430\u0437\u0434\u0435\u043b \u0437\u0430\u043a\u0440\u044b\u0442 \u043e\u0442\u0434\u0435\u043b\u044c\u043d\u044b\u043c \u043f\u0430\u0440\u043e\u043b\u0435\u043c. \u0417\u0430\u0434\u0430\u0439\u0442\u0435 \u043f\u0430\u0440\u043e\u043b\u044c (\u043e\u0442 6 \u0441\u0438\u043c\u0432\u043e\u043b\u043e\u0432) \u2014 \u0435\u0433\u043e \u0431\u0443\u0434\u0443\u0442 \u0441\u043f\u0440\u0430\u0448\u0438\u0432\u0430\u0442\u044c \u043f\u0440\u0438 \u043a\u0430\u0436\u0434\u043e\u043c \u0432\u0445\u043e\u0434\u0435 \u0432 \u00ab\u0414\u0435\u043d\u044c\u0433\u0438\u00bb."}</p>
+            <input type="password" autoComplete="new-password" placeholder={"\u041d\u043e\u0432\u044b\u0439 \u043f\u0430\u0440\u043e\u043b\u044c"} value={pw} onChange={(e) => setPw(e.target.value)} />{" "}
+            <input type="password" autoComplete="new-password" placeholder={"\u041f\u043e\u0432\u0442\u043e\u0440\u0438\u0442\u0435"} value={pw2} onChange={(e) => setPw2(e.target.value)} />{" "}
+            <button>{"\u0417\u0430\u0434\u0430\u0442\u044c \u043f\u0430\u0440\u043e\u043b\u044c"}</button>
+          </form>
+        ) : <p>{"\u0420\u0430\u0437\u0434\u0435\u043b \u0437\u0430\u043a\u0440\u044b\u0442. \u041f\u0430\u0440\u043e\u043b\u044c \u0435\u0449\u0451 \u043d\u0435 \u0437\u0430\u0434\u0430\u043d \u2014 \u043e\u0431\u0440\u0430\u0442\u0438\u0442\u0435\u0441\u044c \u043a \u0430\u0434\u043c\u0438\u043d\u0438\u0441\u0442\u0440\u0430\u0442\u043e\u0440\u0443."}</p>
+      ) : (
+        <form onSubmit={(e) => { e.preventDefault(); void post("/api/money-lock/unlock", { password: pw }); }}>
+          <p>{"\u0420\u0430\u0437\u0434\u0435\u043b \u0437\u0430\u0449\u0438\u0449\u0451\u043d \u043f\u0430\u0440\u043e\u043b\u0435\u043c. \u041f\u043e\u0441\u043b\u0435 \u0432\u0445\u043e\u0434\u0430 \u043e\u043d \u0437\u0430\u043a\u0440\u043e\u0435\u0442\u0441\u044f \u0447\u0435\u0440\u0435\u0437 " + d.idleMinutes + " \u043c\u0438\u043d \u0431\u0435\u0437 \u0434\u0435\u0439\u0441\u0442\u0432\u0438\u0439."}</p>
+          <input type="password" autoFocus autoComplete="current-password" placeholder={"\u041f\u0430\u0440\u043e\u043b\u044c \u0440\u0430\u0437\u0434\u0435\u043b\u0430 \u00ab\u0414\u0435\u043d\u044c\u0433\u0438\u00bb"} value={pw} onChange={(e) => setPw(e.target.value)} />{" "}
+          <button disabled={!!d.lockedUntil}>{"\u041e\u0442\u043a\u0440\u044b\u0442\u044c"}</button>
+          {d.lockedUntil ? <p style={{ color: "#c00" }}>{"\u0421\u043b\u0438\u0448\u043a\u043e\u043c \u043c\u043d\u043e\u0433\u043e \u043d\u0435\u0432\u0435\u0440\u043d\u044b\u0445 \u043f\u043e\u043f\u044b\u0442\u043e\u043a, \u0432\u0445\u043e\u0434 \u0437\u0430\u043a\u0440\u044b\u0442 \u0434\u043e " + new Date(d.lockedUntil).toLocaleTimeString("ru-RU")}</p> : null}
+        </form>
+      )}
+      {msg ? <p style={{ color: "#c00" }}>{msg}</p> : null}
     </section>
   );
 }

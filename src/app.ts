@@ -31,6 +31,7 @@ import { listEmployees, removeEmployee, saveEmployee } from "./staff.js";
 import { createDraft, deleteDocument, deriveDraft, documentLinks, getDocument, listDocuments, postDraft, unpostDocument, updateDraft } from "./documents.js";
 import { deleteCompany, deleteCustomer, deleteItem, deleteLocation, deleteSupplier, deleteWarehouse } from "./integrity.js";
 import { APP_VERSION } from "./version.js";
+import { assertMoney, isMoneyPath, isUnlocked, lockMoney, lockStatus, setMoneyPassword, unlockMoney } from "./money-lock.js";
 import { partyStatement } from "./reports.js";
 import { searchCatalog } from "./search.js";
 import { ensureUsers, seedIfEmpty } from "./seed.js";
@@ -145,7 +146,13 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
     (request as { user?: SessionUser }).user = user;
     const reason = deny(user, request.method, path);
     if (reason) throw new HttpError(403, reason);
+    if (isMoneyPath(path)) assertMoney(cookie);
   });
+  const sessTok = (request: { headers: { cookie?: string } }) => readCookie(request.headers.cookie, "wms_session");
+  app.get("/api/money-lock", async (request) => lockStatus(actor(request), sessTok(request)));
+  app.post("/api/money-lock/password", async (request) => setMoneyPassword(actor(request), sessTok(request), asObject(request.body)));
+  app.post("/api/money-lock/unlock", async (request) => unlockMoney(actor(request), sessTok(request), asObject(request.body)));
+  app.post("/api/money-lock/lock", async (request) => lockMoney(sessTok(request)));
 
   app.get("/api/health", async () => ({ ok: true, version: APP_VERSION }));
 
@@ -1020,7 +1027,14 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
   app.get("/api/wb/limits", async () => ({ categories: wbLimitsStatus() }));
   app.post("/api/wb/stocks/sync", async () => db.tx(async (q) => syncWbStocks(q, orgId)));
   const runWbDaily = () => db.tx(async (q) => startWbDaily(q, orgId, () => db.tx(async (q2) => syncWbStocks(q2, orgId))));
-  app.get("/api/history", async () => ({ ...history(), daily: wbDailyState() }));
+  app.get("/api/history", async (request) => {
+    const h = history();
+    if (isUnlocked(readCookie(request.headers.cookie, "wms_session"))) return { ...h, daily: wbDailyState() };
+    // \u0411\u0435\u0437 \u0440\u0430\u0437\u0431\u043b\u043e\u043a\u0438\u0440\u043e\u0432\u043a\u0438 \u00ab\u0414\u0435\u043d\u0435\u0433\u00bb \u0441\u0443\u043c\u043c\u044b \u0438\u0437 \u043e\u0442\u0447\u0451\u0442\u043e\u0432 \u043e \u0440\u0435\u0430\u043b\u0438\u0437\u0430\u0446\u0438\u0438 \u0441\u043a\u0440\u044b\u0432\u0430\u044e\u0442\u0441\u044f, \u043e\u0441\u0442\u0430\u044e\u0442\u0441\u044f \u0442\u043e\u043b\u044c\u043a\u043e \u0448\u0442\u0443\u043a\u0438 \u0438 \u0434\u0430\u0442\u044b.
+    const keep = new Set(["report", "from", "to", "sales", "returns"]);
+    const weeks = { ...h.weeks, rows: (h.weeks.rows as Record<string, unknown>[]).map((w) => Object.fromEntries(Object.entries(w).filter(([k]) => keep.has(k)))) };
+    return { ...h, weeks, moneyLocked: true, daily: wbDailyState() };
+  });
   app.get("/api/ff-reconcile", async () => db.tx(async (q) => ffReconcile(q, orgId)));
   app.post("/api/history/ff-incomes", async () => startFfIncomes());
   app.post("/api/ff-import", async (request) => db.tx(async (q) => importFfHistory(q, orgId, actor(request).id)));
