@@ -143,9 +143,9 @@ const sum = (k: keyof Row) => rows.reduce((a, r) => a + (Number(r[k]) || 0), 0);
         </table>
       </div>
       {photo ? (
-        <div onClick={() => setPhoto(null)} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.75)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000, cursor: "zoom-out" }}>
-          <img src={photo} alt="" onClick={(e) => e.stopPropagation()} style={{ maxWidth: "92vw", maxHeight: "92vh", borderRadius: 8, background: "#fff", cursor: "default" }} />
-          <button type="button" aria-label="Закрыть" onClick={() => setPhoto(null)} style={{ position: "fixed", top: 16, right: 20, fontSize: 28, lineHeight: 1, background: "transparent", color: "#fff", border: 0, cursor: "pointer" }}>×</button>
+        <div className="lightbox" onClick={() => setPhoto(null)}>
+          <img src={photo} alt="" onClick={(e) => e.stopPropagation()} className="lightbox-img" />
+          <button type="button" aria-label="Закрыть" className="lightbox-close" onClick={() => setPhoto(null)}>×</button>
         </div>
       ) : null}
     </section>

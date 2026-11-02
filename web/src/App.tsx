@@ -124,6 +124,9 @@ function Shell({ user, onLogout }: { user: SessionUser; onLogout: () => void }) 
     try { await api("/api/guide/complete", { method: "POST" }); } catch { /* повторное закрытие не мешает работе */ }
   }
 
+  const [navOpen, setNavOpen] = useState(false);
+  useEffect(() => { setNavOpen(false); }, [location.pathname, location.search]);
+
   async function logout() {
     await api("/api/logout", { method: "POST" });
     onLogout();
@@ -131,7 +134,8 @@ function Shell({ user, onLogout }: { user: SessionUser; onLogout: () => void }) 
 
   return (
     <div className="shell">
-        <nav className="nav" aria-label="Разделы">
+        {navOpen ? <div className="nav-backdrop" onClick={() => setNavOpen(false)} /> : null}
+        <nav className={navOpen ? "nav open" : "nav"} aria-label="Разделы">
           {showHome ? <Link data-tour="home" to="/" className={location.pathname === "/" ? "active home-link" : "home-link"}>Главная</Link> : null}
           {sections.map((section) => {
             const opened = section.title in forced ? forced[section.title] : section.title === activeTitle;
@@ -167,6 +171,7 @@ function Shell({ user, onLogout }: { user: SessionUser; onLogout: () => void }) 
         </nav>
       <div className="content">
       <header className="topbar">
+        <button type="button" className="burger" aria-label="Меню" aria-expanded={navOpen} onClick={() => setNavOpen(!navOpen)}>☰</button>
         <strong className="brand">Склад <span className="version">v{APP_VERSION}</span></strong>
         <GlobalSearch />
         <span className="who">{user.login} · {roleLabel[user.role] ?? user.role}</span>
