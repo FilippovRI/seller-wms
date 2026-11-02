@@ -174,7 +174,7 @@ describe("контур селлера", () => {
     await call("PATCH", `/api/marketplace/accounts/${ID.ym}`, { enabled: true });
     await call("POST", `/api/marketplace/accounts/${ID.ym}/inbox`, { externalId: "YM-1", lines: [{ sku: "WATER", qty: 1 }] });
     const ym = await call("POST", `/api/marketplace/accounts/${ID.ym}/import`);
-    expect(ym.body.orders[0].status).toBe("rejected");
+    expect(ym.body.orders[0].status).toBe("reserved");
   });
 
   it("хранит коды маркировки и список задач команды", async () => {
