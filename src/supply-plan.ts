@@ -16,6 +16,7 @@ export type PlanRow = { nmId: string; sku: string; name: string; warehouse: stri
 
 /** Статусы поставок WB 2–4 (запланировано, отгрузка разрешена, идёт приёмка) — товар в пути. */
 const IN_TRANSIT = new Set(["2", "3", "4"]);
+const POOLED = /^склад wb( рф)?$/i;
 const norm = (s: string) => s.toLowerCase().replace(/ё/g, "е").replace(/^(сц|скс|склад)\s+/i, "").trim();
 
 export function supplyPlan(i: { sales: PlanSale[]; stocks: PlanStock[]; supplies: PlanSupply[]; items: PlanItem[]; today: string; days: number; target: number }) {
@@ -24,11 +25,26 @@ export function supplyPlan(i: { sales: PlanSale[]; stocks: PlanStock[]; supplies
   const key = (nm: string, wh: string) => nm + "|" + norm(wh);
   const cells = new Map<string, { nmId: string; warehouse: string; sold: number; stock: number; transit: number; hasStock: boolean }>();
   const cell = (nm: string, wh: string) => { const k = key(nm, wh); let c = cells.get(k); if (!c) { c = { nmId: nm, warehouse: wh, sold: 0, stock: 0, transit: 0, hasStock: false }; cells.set(k, c); } return c; };
+  // Доли складов по товару — по принятым поставкам за 180 дней (куда WB реально забирает товар).
+  const since = new Date(Date.parse(i.today) - 180 * 86_400_000).toISOString().slice(0, 10);
+  const shares = new Map<string, Map<string, number>>(); const allSh = new Map<string, number>();
+  for (const s of i.supplies) {
+    if (str(s.status) !== "5" || !s.warehouse || str(s.factDate).slice(0, 10) < since) continue;
+    for (const g of s.goods ?? []) { const q = num(g.accepted) || num(g.quantity); if (!g.nmId || !q) continue;
+      const m = shares.get(str(g.nmId)) ?? new Map<string, number>(); m.set(s.warehouse, (m.get(s.warehouse) ?? 0) + q); shares.set(str(g.nmId), m); allSh.set(s.warehouse, (allSh.get(s.warehouse) ?? 0) + q); }
+  }
+  const shareOf = (nm: string) => { const m = shares.get(nm) ?? allSh; const t = [...m.values()].reduce((a, b) => a + b, 0); return t ? [...m].map(([w, q]) => [w, q / t] as const) : []; };
+  // WB отдаёт продажи по РФ одним «Склад WB РФ» — такие продажи распределяем по складам по долям поставок.
+  const pooled = new Map<string, number>();
   for (const s of i.sales) {
     const d = str(s.date).slice(0, 10);
     if (!s.nmId || !s.warehouse || d < from || d >= i.today) continue;
+    if (POOLED.test(s.warehouse.trim())) { pooled.set(str(s.nmId), (pooled.get(str(s.nmId)) ?? 0) + (s.isReturn ? -1 : 1)); continue; }
     cell(str(s.nmId), s.warehouse).sold += s.isReturn ? -1 : 1;
   }
+  let salesEstimated = false;
+  for (const [nm, q] of pooled) { const sh = shareOf(nm); if (!sh.length) { cell(nm, "Склад WB РФ").sold += q; continue; } salesEstimated = true;
+    for (const [w, p] of sh) cell(nm, w).sold += q * p; }
   // Остатки WB: если в снимке нет разбивки по складам — оценка пропорционально продажам.
   const realWh = i.stocks.filter((s) => s.warehouse && !/^склад wb$/i.test(s.warehouse.trim()));
   if (realWh.length) for (const s of realWh) { const c = cell(str(s.nmId), s.warehouse); c.stock += num(s.quantity); c.hasStock = true; }
@@ -39,9 +55,12 @@ export function supplyPlan(i: { sales: PlanSale[]; stocks: PlanStock[]; supplies
   if (!realWh.length) {
     const totals = new Map<string, number>(); for (const s of i.stocks) totals.set(str(s.nmId), (totals.get(str(s.nmId)) ?? 0) + num(s.quantity));
     const soldBy = new Map<string, number>(); for (const c of cells.values()) soldBy.set(c.nmId, (soldBy.get(c.nmId) ?? 0) + Math.max(0, c.sold));
-    for (const c of cells.values()) { const t = totals.get(c.nmId) ?? 0, s = soldBy.get(c.nmId) ?? 0; c.stock = s ? Math.round(t * Math.max(0, c.sold) / s) : 0; }
+    // Остаток делим по продажам за период (без продаж — не распределяем); округление с сохранением суммы.
+    const acc = new Map<string, number>();
+    for (const c of cells.values()) { const t = totals.get(c.nmId) ?? 0, s = soldBy.get(c.nmId) ?? 0; if (!s) continue; const prev = acc.get(c.nmId) ?? 0; const next = prev + t * Math.max(0, c.sold) / s; c.stock = Math.round(next) - Math.round(prev); acc.set(c.nmId, next); }
   }
   const items = new Map(i.items.map((x) => [str(x.nmId), x]));
+  for (const c of cells.values()) c.sold = Math.round(c.sold);
   const rows: PlanRow[] = [...cells.values()].filter((c) => c.sold > 0 || c.stock > 0 || c.transit > 0).map((c) => {
     const perDay = Math.max(0, c.sold) / days;
     const have = c.stock + c.transit;
@@ -61,9 +80,9 @@ export function supplyPlan(i: { sales: PlanSale[]; stocks: PlanStock[]; supplies
   }
   rows.sort((a, b) => b.need - a.need || a.sku.localeCompare(b.sku) || a.warehouse.localeCompare(b.warehouse));
   const sum = (f: (r: PlanRow) => number) => rows.reduce((a, r) => a + f(r), 0);
-  return { days, target, from, to: i.today, stockEstimated: !realWh.length, rows,
+  return { days, target, from, to: i.today, stockEstimated: !realWh.length, salesEstimated, rows,
     items: i.items.map((x) => ({ ...x, need: rows.filter((r) => r.nmId === str(x.nmId)).reduce((a, r) => a + r.need, 0) })).filter((x) => x.need > 0 || x.own || x.ff),
-    totals: { need: sum((r) => r.need), fromFf: sum((r) => r.fromFf), fromOwn: sum((r) => r.fromOwn), deficit: sum((r) => r.deficit), transit: sum((r) => r.transit) } };
+    totals: { need: sum((r) => r.need), fromFf: sum((r) => r.fromFf), fromOwn: sum((r) => r.fromOwn), deficit: sum((r) => r.deficit), transit: sum((r) => r.transit), sold: sum((r) => r.sold), wbStock: sum((r) => r.wbStock) } };
 }
 
 export function loadPlanData() {

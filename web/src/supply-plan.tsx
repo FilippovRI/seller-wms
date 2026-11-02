@@ -3,7 +3,7 @@ import { api, download } from "./api";
 import { fmtDate } from "./fmt";
 
 type Row = { nmId: string; sku: string; name: string; warehouse: string; sold: number; perDay: number; wbStock: number; transit: number; cover: number | null; need: number; fromFf: number; fromOwn: number; deficit: number };
-type Plan = { days: number; target: number; from: string; to: string; stockEstimated: boolean; rows: Row[]; totals: { need: number; fromFf: number; fromOwn: number; deficit: number; transit: number } };
+type Plan = { days: number; target: number; from: string; to: string; stockEstimated: boolean; salesEstimated?: boolean; rows: Row[]; totals: { need: number; fromFf: number; fromOwn: number; deficit: number; transit: number; sold?: number; wbStock?: number } };
 const n = (v: number) => v.toLocaleString("ru-RU");
 
 export function SupplyPlanPage() {
@@ -32,8 +32,8 @@ export function SupplyPlanPage() {
       </p>
       {msg && <p>{msg}</p>}
       {plan && <>
-        <p>Продажи с {fmtDate(plan.from)} по {fmtDate(plan.to)}. Рекомендуется к отгрузке: <b>{n(plan.totals.need)}</b> шт (с ФФ {n(plan.totals.fromFf)}, с НВРСК {n(plan.totals.fromOwn)}, не хватает {n(plan.totals.deficit)}); в пути на WB {n(plan.totals.transit)} шт.</p>
-        {plan.stockEstimated && <p style={{ color: "#a60" }}>WB отдаёт остаток без разбивки по складам — остаток по складу оценён пропорционально продажам склада.</p>}
+        <p>Продажи с {fmtDate(plan.from)} по {fmtDate(plan.to)}: {n(plan.totals.sold ?? 0)} шт, остаток WB {n(plan.totals.wbStock ?? 0)} шт. Рекомендуется к отгрузке: <b>{n(plan.totals.need)}</b> шт (с ФФ {n(plan.totals.fromFf)}, с НВРСК {n(plan.totals.fromOwn)}, не хватает {n(plan.totals.deficit)}); в пути на WB {n(plan.totals.transit)} шт.</p>
+        {(plan.stockEstimated || plan.salesEstimated) && <p style={{ color: "#a60" }}>WB отдаёт {plan.salesEstimated ? "продажи по РФ одной строкой «Склад WB РФ» и " : ""}остаток без разбивки по складам — по складам они распределены пропорционально принятым поставкам за 180 дней. Итог по товару точный, по складу — оценка.</p>}
         <div className="table-wrap"><table>
           <thead><tr>{["Артикул", "Наименование", "Склад WB", "Продано", "В день", "Остаток WB", "В пути", "Запас, дн.", "Рекомендуется", "С ФФ", "С НВРСК", "Не хватает"].map((h) => <th key={h}>{h}</th>)}</tr></thead>
           <tbody>{rows.slice(0, 1000).map((r) => (

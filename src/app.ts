@@ -1147,7 +1147,7 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
     const basis: Record<string, string> = { ff: "документы ФФ", sheet: "таблица «Отгрузки»", plan: "план поставки WB" };
     return sendXlsx(reply, `Приёмка WB ${ruDate(new Date().toISOString().slice(0, 10))}.xlsx`, xlsx([
       { name: "Поставки", widths: [16, 12, 22, 8, 18, 12, 12, 14, 10], rows: [["Поставка", "Дата", "Склад WB", "Канал", "Отгружено по", "Отгружено, шт", "Принято, шт", "Расхождение, шт", "Статус"],
-        ...a.rows.map((r) => [r.supplyId, ruDate(r.date), r.warehouse, ch(r.channel), basis[r.basis], r.shipped, r.accepted, r.diff, r.done ? "принята" : "в процессе"])] },
+        ...a.rows.map((r) => [r.supplyId, ruDate(r.date), r.warehouse, ch(r.channel), basis[r.basis], r.shipped, r.accepted, r.diff, r.noData ? "нет данных приёмки WB" : r.done ? "принята" : "в процессе"])] },
       { name: "Строки", widths: [16, 12, 18, 22, 14, 12, 12, 14], rows: [["Поставка", "Дата", "Склад WB", "Артикул", "Штрихкод", "Отгружено, шт", "Принято, шт", "Расхождение, шт"],
         ...a.rows.filter((r) => r.done).flatMap((r) => r.lines.filter((l) => l.diff !== 0).map((l) => [r.supplyId, ruDate(r.date), r.warehouse, l.sku, l.barcode, l.shipped, l.accepted, l.diff]))] },
       { name: "Недостачи по товарам", widths: [22, 16, 14, 12, 14, 12], rows: [["Артикул", "Штрихкод", "Отгружено, шт", "Принято, шт", "Недостача, шт", "Поставок"], ...a.items.map((i) => [i.sku, i.barcode, i.shipped, i.accepted, i.diff, i.supplies])] },
@@ -1169,7 +1169,7 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
   });
   app.get("/api/supply-plan/xlsx", async (request, reply) => {
     const p = await planOf(request);
-    const head = [`Планирование поставок WB: продажи ${ruDate(p.from)}–${ruDate(p.to)} (${p.days} дн.), целевой запас ${p.target} дн.${p.stockEstimated ? "; остаток WB по складам — оценка" : ""}`];
+    const head = [`Планирование поставок WB: продажи ${ruDate(p.from)}–${ruDate(p.to)} (${p.days} дн.), целевой запас ${p.target} дн.${p.stockEstimated || p.salesEstimated ? "; продажи/остаток по складам — оценка по долям поставок за 180 дней" : ""}`];
     return sendXlsx(reply, `План поставок ${ruDate(p.to)}.xlsx`, xlsx([
       { name: "План поставок", rows: [PLAN_HEAD, ...p.rows.map(planRow), [], head], widths: [16, 40, 12, 24, 12, 10, 12, 10, 10, 14, 10, 12, 12] },
       { name: "По товарам", rows: [["Артикул", "Наименование", "nmId", "Рекомендуется всего, шт", "Остаток ФФ, шт", "Остаток НВРСК, шт"], ...p.items.map((x) => [x.sku, x.name, x.nmId, x.need, x.ff, x.own])], widths: [16, 40, 12, 14, 12, 12] },

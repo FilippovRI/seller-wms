@@ -33,3 +33,17 @@ describe("supply plan", () => {
     expect(b.includes(Buffer.from("Коледино"))).toBe(true);
   });
 });
+
+describe("pooled WB sales", () => {
+  it("splits «Склад WB РФ» sales and aggregated stock by accepted-supply shares", () => {
+    const sales = Array.from({ length: 30 }, (_, k) => ({ date: `2026-10-${String(k + 1).padStart(2, "0")}`, nmId: "1", warehouse: "Склад WB РФ", isReturn: false }));
+    const supplies = [{ status: "5", factDate: "2026-09-01", warehouse: "Коледино", goods: [{ nmId: 1, quantity: 300, accepted: 300 }] },
+      { status: "5", factDate: "2026-09-01", warehouse: "Казань", goods: [{ nmId: 1, quantity: 100, accepted: 100 }] }];
+    const p = supplyPlan({ sales, stocks: [{ nmId: "1", warehouse: "Склад WB", quantity: 20 }], supplies, items: [{ nmId: "1", sku: "A", name: "", own: 0, ff: 100 }], today: "2026-10-31", days: 30, target: 30 });
+    expect(p.salesEstimated).toBe(true);
+    const by = Object.fromEntries(p.rows.map((r) => [r.warehouse, r]));
+    expect([by["Коледино"].sold, by["Казань"].sold]).toEqual([23, 8]);
+    expect(by["Коледино"].wbStock + by["Казань"].wbStock).toBe(20);
+    expect(p.totals.need).toBe(30 - 20 + 1);
+  });
+});

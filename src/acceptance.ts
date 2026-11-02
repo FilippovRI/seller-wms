@@ -13,7 +13,7 @@ export type AccSupply = { supplyId?: unknown; preorderId?: unknown; createDate?:
   goods?: { barcode?: unknown; vendorCode?: unknown; nmId?: unknown; quantity?: unknown; accepted?: unknown }[] };
 export type AccFf = { wbSupplyId: string; items: { barcode: string; count: number }[] };
 export type AccLine = { barcode: string; sku: string; nmId: string; shipped: number; accepted: number; diff: number };
-export type AccRow = { supplyId: string; date: string; warehouse: string; status: string; channel: "ff" | "own"; basis: "ff" | "sheet" | "plan"; done: boolean;
+export type AccRow = { supplyId: string; date: string; warehouse: string; status: string; channel: "ff" | "own"; basis: "ff" | "sheet" | "plan"; done: boolean; noData: boolean;
   shipped: number; accepted: number; diff: number; lines: AccLine[] };
 
 export function acceptance(o: { supplies: AccSupply[]; ff: AccFf[]; sheet: Map<string, Map<string, number>>; skus?: Map<string, string>; from?: string; to?: string; channel?: string }) {
@@ -29,13 +29,15 @@ export function acceptance(o: { supplies: AccSupply[]; ff: AccFf[]; sheet: Map<s
     if (o.channel && o.channel !== channel) continue;
     const sh = ffm ?? o.sheet.get(id);
     const basis = ffm ? "ff" : sh ? "sheet" : "plan";
+    // WB не заполнил приёмку (status 5, accepted = 0 по всем строкам) — это не недостача, а отсутствие данных.
+    const noData = str(s.status) === "5" && (s.goods ?? []).some((g) => num(g.quantity) > 0) && !(s.goods ?? []).some((g) => num(g.accepted) > 0);
     const lines = new Map<string, AccLine>();
     const line = (b: string, nm = "", vc = "") => { let l = lines.get(b); if (!l) { l = { barcode: b, sku: o.skus?.get(b) || vc, nmId: nm, shipped: 0, accepted: 0, diff: 0 }; lines.set(b, l); } return l; };
     for (const g of s.goods ?? []) { const l = line(str(g.barcode), str(g.nmId), str(g.vendorCode)); l.accepted += num(g.accepted); if (!sh) l.shipped += num(g.quantity); }
     if (sh) for (const [b, q] of sh) line(b).shipped += q;
     const ls = [...lines.values()].map((l) => ({ ...l, diff: l.accepted - l.shipped })).filter((l) => l.shipped || l.accepted).sort((a, b) => a.diff - b.diff);
     const shipped = ls.reduce((a, l) => a + l.shipped, 0), accepted = ls.reduce((a, l) => a + l.accepted, 0);
-    rows.push({ supplyId: id, date, warehouse: str(s.warehouse), status: str(s.status), channel, basis, done: str(s.status) === "5", shipped, accepted, diff: accepted - shipped, lines: ls });
+    rows.push({ supplyId: id, date, warehouse: str(s.warehouse), status: str(s.status), channel, basis, done: str(s.status) === "5" && !noData, noData, shipped, accepted, diff: accepted - shipped, lines: ls });
   }
   rows.sort((a, b) => b.date.localeCompare(a.date));
   const done = rows.filter((r) => r.done);
@@ -44,7 +46,7 @@ export function acceptance(o: { supplies: AccSupply[]; ff: AccFf[]; sheet: Map<s
   for (const r of done) for (const l of r.lines) { const i = items.get(l.barcode) ?? { barcode: l.barcode, sku: l.sku, shipped: 0, accepted: 0, diff: 0, supplies: 0 }; i.shipped += l.shipped; i.accepted += l.accepted; i.diff += l.diff; if (l.diff < 0) i.supplies++; items.set(l.barcode, i); }
   return { rows, items: [...items.values()].filter((i) => i.diff < 0).sort((a, b) => a.diff - b.diff),
     totals: { supplies: rows.length, done: done.length, shipped: done.reduce((a, r) => a + r.shipped, 0), accepted: done.reduce((a, r) => a + r.accepted, 0),
-      shortSupplies: short.length, shortQty: -short.reduce((a, r) => a + r.diff, 0), overQty: done.filter((r) => r.diff > 0).reduce((a, r) => a + r.diff, 0) } };
+      noData: rows.filter((r) => r.noData).length, shortSupplies: short.length, shortQty: -short.reduce((a, r) => a + r.diff, 0), overQty: done.filter((r) => r.diff > 0).reduce((a, r) => a + r.diff, 0) } };
 }
 
 export function loadAcceptance(q: { from?: string; to?: string; channel?: string }, skus?: Map<string, string>) {
