@@ -174,8 +174,8 @@ export async function saveDocument(
   );
   const number = Number(numberRow.rows[0]?.n ?? 1);
   await q.query(
-    `INSERT INTO documents (id, organization_id, type, status, number, payload, external_id, basis_document_id, responsible_user_id)
-     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9)`,
+    `INSERT INTO documents (id, organization_id, type, status, number, payload, external_id, basis_document_id, responsible_user_id, company_id)
+     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, (SELECT id FROM companies WHERE organization_id = $2 AND is_primary = true LIMIT 1))`,
     [id, orgId, spec.type, spec.status, number, JSON.stringify(spec.payload), spec.externalId ?? null, spec.basisDocumentId ?? null, spec.responsibleUserId ?? null],
   );
   if (outcome) await persist(q, orgId, id, outcome.lines, outcome.markingChanges);
@@ -710,8 +710,8 @@ async function savePrepared(
     [orgId],
   );
   await q.query(
-    `INSERT INTO documents (id, organization_id, type, status, number, payload, external_id, responsible_user_id)
-     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)`,
+    `INSERT INTO documents (id, organization_id, type, status, number, payload, external_id, responsible_user_id, company_id)
+     VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, (SELECT id FROM companies WHERE organization_id = $2 AND is_primary = true LIMIT 1))`,
     [
       spec.id,
       orgId,

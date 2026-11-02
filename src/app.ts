@@ -957,6 +957,16 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
     return removeEmployee(db, orgId, id);
   });
 
+  // One-off: documents without an organization get the primary company (this tenant only).
+  app.post("/api/admin/documents/assign-primary-company", async (request) => {
+    if (actor(request).role !== "admin") throw new HttpError(403, "Только администратор");
+    const p = await db.query<{ id: string }>("SELECT id FROM companies WHERE organization_id = $1 AND is_primary = true LIMIT 1", [orgId]);
+    if (!p.rows[0]) throw new HttpError(400, "Нет основной организации");
+    const before = await db.query<{ n: number }>("SELECT COUNT(*)::int AS n FROM documents WHERE organization_id = $1 AND company_id IS NULL", [orgId]);
+    await db.query("UPDATE documents SET company_id = $1 WHERE organization_id = $2 AND company_id IS NULL", [p.rows[0].id, orgId]);
+    return { updated: Number(before.rows[0]?.n ?? 0), companyId: p.rows[0].id };
+  });
+
   app.get("/api/users", async () => {
     const rows = await db.query(
       "SELECT id, login, role, warehouse_id FROM users WHERE organization_id = $1 ORDER BY login",
