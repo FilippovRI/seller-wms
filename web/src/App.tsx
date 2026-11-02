@@ -48,6 +48,7 @@ const documentLinks: LinkItem[] = [
 ];
 
 const roleLabel: Record<string, string> = {
+  manager: "\u041c\u0435\u043d\u0435\u0434\u0436\u0435\u0440",
   admin: "Администратор",
   warehouse: "Кладовщик",
   fulfillment: "Фулфилмент",
@@ -92,7 +93,7 @@ function Shell({ user, onLogout }: { user: SessionUser; onLogout: () => void }) 
     : [
         { title: "Справочники", links: catalogLinks },
         { title: "Документы", links: documentLinks },
-        { title: "Отчеты", links: user.role === "admin" ? [...reportLinks, ["/market", "Маркетплейсы"] as LinkItem] : reportLinks },
+        { title: "Отчеты", links: user.role === "warehouse" ? reportLinks.filter(([to]) => to !== "/money") : user.role === "admin" || user.role === "manager" ? [...reportLinks, ["/market", "Маркетплейсы"] as LinkItem] : reportLinks },
         ...(user.role === "admin" ? [{ title: "Администрирование", links: adminLinks }] : []),
       ]
   ).map((section) => ({ ...section, links: shown(user, section.links) })).filter((section) => section.links.length > 0);
@@ -187,12 +188,12 @@ function Shell({ user, onLogout }: { user: SessionUser; onLogout: () => void }) 
             <Route path="/overview" element={gate(user, "/overview", user.role !== "fulfillment", <OverviewPage />)} />
             <Route path="/ff-reconcile" element={gate(user, "/ff-reconcile", user.role !== "fulfillment", <FfReconcilePage />)} />
 <Route path="/marking" element={gate(user, "/marking", user.role !== "fulfillment", <MarkingPage />)} />
-<Route path="/money" element={gate(user, "/money", user.role !== "fulfillment", <MoneyPage />)} />
+<Route path="/money" element={gate(user, "/money", user.role !== "fulfillment" && user.role !== "warehouse", <MoneyPage />)} />
 <Route path="/history" element={gate(user, "/history", user.role !== "fulfillment", <HistoryPage />)} />
           <Route path="/stock" element={gate(user, "/stock", user.role !== "fulfillment", <StockPage />)} />
             <Route path="/reports/suppliers" element={gate(user, "/reports/suppliers", user.role !== "fulfillment", <StatementPage kind="suppliers" />)} />
             <Route path="/reports/shipments" element={gate(user, "/reports/shipments", user.role !== "fulfillment", <StatementPage kind="shipments" />)} />
-            <Route path="/market" element={gate(user, "/market", user.role === "admin", <MarketPage />)} />
+            <Route path="/market" element={gate(user, "/market", user.role === "admin" || user.role === "manager", <MarketPage />)} />
             <Route path="/admin/users" element={gate(user, "/admin/users", user.role === "admin", <UsersPage />)} />
             <Route path="/admin/tokens" element={gate(user, "/admin/tokens", user.role === "admin", <TokensPage />)} />
             <Route path="/admin/notifications" element={gate(user, "/admin/notifications", user.role === "admin", <NotificationsPage />)} />

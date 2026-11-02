@@ -206,7 +206,7 @@ CREATE TABLE IF NOT EXISTS users (
   organization_id uuid NOT NULL REFERENCES organizations(id),
   login text NOT NULL,
   password_hash text NOT NULL,
-  role text NOT NULL CHECK (role IN ('admin', 'warehouse', 'fulfillment')),
+  role text NOT NULL CHECK (role IN ('admin', 'manager', 'warehouse', 'fulfillment')),
   warehouse_id uuid REFERENCES warehouses(id),
   UNIQUE (organization_id, login)
 );

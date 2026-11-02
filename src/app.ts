@@ -956,7 +956,7 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
   app.post("/api/users", async (request) => {
     const body = asObject(request.body);
     const role = requiredString(body.role, "Роль");
-    if (role !== "admin" && role !== "warehouse" && role !== "fulfillment") throw new HttpError(400, "Неизвестная роль");
+    if (role !== "admin" && role !== "manager" && role !== "warehouse" && role !== "fulfillment") throw new HttpError(400, "Неизвестная роль");
     const warehouseId = typeof body.warehouseId === "string" && body.warehouseId ? body.warehouseId : null;
     if (role === "fulfillment") {
       if (!warehouseId) throw new HttpError(400, "Пользователь фулфилмента привязан к складу");

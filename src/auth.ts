@@ -3,7 +3,7 @@ import type { Queryable } from "./db.js";
 import { HttpError } from "./http.js";
 import { parseMenus } from "./menus.js";
 
-export type Role = "admin" | "warehouse" | "fulfillment";
+export type Role = "admin" | "manager" | "warehouse" | "fulfillment";
 
 export interface SessionUser {
   id: string;
@@ -96,10 +96,17 @@ export function deny(user: SessionUser, method: string, path: string): string | 
   if (path === "/api/guide/complete" && method === "POST") return null;
   if (path === "/api/search" && method === "GET") return null;
   if (user.role === "admin") return null;
+  const settingsWrite = method !== "GET" && (path.startsWith("/api/companies") || /\/settings$/.test(path));
+  // Менеджер: всё, кроме настроек, пользователей и токенов.
+  if (user.role === "manager") {
+    if (path.startsWith("/api/users") || path.startsWith("/api/admin") || settingsWrite) return "\u041d\u0435\u0434\u043e\u0441\u0442\u0430\u0442\u043e\u0447\u043d\u043e \u043f\u0440\u0430\u0432";
+    return null;
+  }
   if (path.startsWith("/api/users") || path.startsWith("/api/tracker") || path.startsWith("/api/marketplace") || path.startsWith("/api/admin") || path.startsWith("/api/fbo-supplies")) {
     return "Недостаточно прав";
   }
   if (user.role === "warehouse") {
+    if (path.startsWith("/api/money") || settingsWrite) return "\u041d\u0435\u0434\u043e\u0441\u0442\u0430\u0442\u043e\u0447\u043d\u043e \u043f\u0440\u0430\u0432";
     if (method !== "GET" && readDirectories.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))) {
       return "Справочники доступны кладовщику только для чтения";
     }

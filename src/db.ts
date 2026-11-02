@@ -35,6 +35,7 @@ export async function migrate(db: Db): Promise<void> {
     }
   }
   await ensureLocationKinds(db);
+  await ensureUserRoles(db);
   await ensurePartyKinds(db);
 }
 
@@ -310,3 +311,9 @@ export async function openMysql(config: MysqlConfig): Promise<Db> {
 }
 
 export { schemaSql };
+
+async function ensureUserRoles(db: Db) {
+  if (db.dialect === "mysql") return;
+  await db.query("ALTER TABLE users DROP CONSTRAINT IF EXISTS users_role_check");
+  await db.query("ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('admin', 'manager', 'warehouse', 'fulfillment'))");
+}

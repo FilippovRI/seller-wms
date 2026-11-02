@@ -43,7 +43,8 @@ export function UsersPage() {
         <label>Пароль<input name="password" type="password" required /></label>
         <label>Роль
           <select name="role">
-            <option value="warehouse">Кладовщик</option>
+            <option value="manager">{"\u041c\u0435\u043d\u0435\u0434\u0436\u0435\u0440"}</option>
+<option value="warehouse">Кладовщик</option>
             <option value="fulfillment">Пользователь фулфилмента</option>
             <option value="admin">Администратор</option>
           </select>
