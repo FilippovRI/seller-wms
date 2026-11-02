@@ -3,6 +3,7 @@ import { wbLimitsStatus } from "./connectors/wb-limiter.js";
 import { overview, syncWbStocks } from "./wb-overview.js";
 import { syncWbCards } from "./wb-cards.js";
 import { scheduleWbDaily, startWbDaily, wbDailyState } from "./wb-daily.js";
+import { fbsStatus, loadSettings as fbsSettings, saveSettings as saveFbsSettings, scheduleFbs, startFbsJob } from "./fbs-sync.js";
 import { addExpense, deleteExpense, money, setCostPrice } from "./money.js";
 import { ffReconcile, startFfIncomes } from "./ff-reconcile.js";
 import { importFfHistory } from "./ff-import.js";
@@ -1026,7 +1027,18 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
 
   app.get("/api/wb/limits", async () => ({ categories: wbLimitsStatus() }));
   app.post("/api/wb/stocks/sync", async () => db.tx(async (q) => syncWbStocks(q, orgId)));
-  const runWbDaily = () => db.tx(async (q) => startWbDaily(q, orgId, () => db.tx(async (q2) => syncWbStocks(q2, orgId))));
+  const runFbs = () => { try { startFbsJob(db.tx.bind(db), orgId, null); } catch { /* already running */ } };
+  const runWbDaily = () => { runFbs(); return db.tx(async (q) => startWbDaily(q, orgId, () => db.tx(async (q2) => syncWbStocks(q2, orgId)))); };
+  app.get("/api/marketplace/fbs", async () => fbsStatus());
+  app.post("/api/marketplace/fbs/settings", async (request) => {
+    const b = (request.body ?? {}) as { startDate?: string; map?: Record<string, string> };
+    const s = fbsSettings();
+    if (b.startDate && /^\d{4}-\d{2}-\d{2}$/.test(b.startDate)) s.startDate = b.startDate;
+    if (b.map) for (const [k, v] of Object.entries(b.map)) { if (v) s.map[k] = String(v); else delete s.map[k]; }
+    saveFbsSettings(s);
+    return fbsStatus();
+  });
+  app.post("/api/marketplace/fbs/sync", async () => { runFbs(); return fbsStatus(); });
   app.get("/api/history", async (request) => {
     const h = history();
     if (isUnlocked(readCookie(request.headers.cookie, "wms_session"))) return { ...h, daily: wbDailyState() };
@@ -1153,6 +1165,7 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
   });
 
   if (!process.env.VITEST) scheduleBackup();
+  if (!process.env.VITEST) { const t = scheduleFbs(runFbs); app.addHook("onClose", async () => clearInterval(t)); }
   if (!process.env.VITEST) { const timer = scheduleWbDaily(runWbDaily); app.addHook("onClose", async () => clearInterval(timer)); }
   return app;
 }

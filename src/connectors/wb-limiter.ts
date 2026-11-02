@@ -10,7 +10,7 @@ import { HttpError } from "../http.js";
  * - 4xx (кроме 429) не повторяем; паузы хранятся в data/wb-limits.json и переживают перезапуск.
  */
 export const WB_CATEGORIES = {
-  marketplace: { prefix: "https://marketplace-api.wildberries.ru", intervalMs: 500, label: "Маркетплейс" },
+  marketplace: { prefix: "https://marketplace-api.wildberries.ru", intervalMs: 1200, label: "Маркетплейс" },
   analytics: { prefix: "https://seller-analytics-api.wildberries.ru", intervalMs: 40_000, label: "Аналитика" },
   statistics: { prefix: "https://statistics-api.wildberries.ru", intervalMs: 120_000, label: "Статистика" },
   supplies: { prefix: "https://supplies-api.wildberries.ru", intervalMs: 20_000, label: "Поставки" },

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, useData } from "./api";
 import { fmtDate, daysAgo, isoDay } from "./fmt";
 import { inPeriod, PeriodPicker, type Period } from "./period";
+import { FbsBox } from "./fbs";
 
 type Job = { running: boolean; progress: string; error: string; at: string };
 type R = Record<string, string | number | undefined>;
@@ -61,6 +62,7 @@ export function HistoryPage() {
       <p style={{ color: "#888" }}>Загрузки идут в фоне и соблюдают лимиты WB, отчёты WB могут грузиться несколько минут. {msg}</p>
       <PeriodPicker value={p} onChange={setP} />
       <BackupBox />
+      <FbsBox />
 
       <h2>Поставки WB</h2>
       <button onClick={() => run("/api/history/wb-supplies")}>Загрузить поставки WB</button> <small>{job("sup")}</small>
