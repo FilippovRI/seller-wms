@@ -42,6 +42,7 @@ import { searchCatalog } from "./search.js";
 import { ensureUsers, seedIfEmpty } from "./seed.js";
 import { loadPlanData, PLAN_HEAD, planRow, supplyPlan } from "./supply-plan.js";
 import { xlsx, ruDate } from "./xlsx.js";
+import { ffAct } from "./ff-act.js";
 import {
   assertOwnFulfillment,
   closeSession,
@@ -1133,6 +1134,20 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
     return supplyPlan({ ...loadPlanData(), items, today: new Date().toISOString().slice(0, 10), days: Number(qs.days) || 30, target: Number(qs.target) || 30 });
   };
   app.get("/api/supply-plan", async (request) => planOf(request));
+  app.get("/api/ff-act", async () => db.tx(async (q) => ffAct(q, orgId)));
+  app.get("/api/ff-act/xlsx", async (_request, reply) => {
+    const a = await db.tx(async (q) => ffAct(q, orgId));
+    const rows: (string | number)[][] = [
+      [`Акт расхождений № ${a.number} от ${ruDate(a.date)}`], [],
+      ["Организация:", `${a.company.name}, ИНН ${a.company.inn}${a.company.kpp ? ", КПП " + a.company.kpp : ""}`],
+      ["Контрагент:", a.counterparty], ["Склад:", a.warehouse], [],
+      ["№", "Артикул", "Наименование", "Ожидалось, шт", "Фактически, шт", "Расхождение, шт", "Основание"],
+      ...a.rows.map((r, i) => [i + 1, r.sku, r.name, r.expected, r.actual, r.diff, r.reason]),
+      ["", "Итого", "", a.totals.expected, a.totals.actual, a.totals.diff, ""], [],
+      [`От ${a.company.name}:`, "", "_______________ / _______________ /"], [`От ${a.counterparty}:`, "", "_______________ / _______________ /"], ["Дата:", "", "«____» ____________ 20___ г."],
+    ];
+    return sendXlsx(reply, `Акт расхождений ФФ ${ruDate(a.date)}.xlsx`, xlsx([{ name: "Акт", rows, widths: [6, 18, 42, 14, 14, 16, 30] }]));
+  });
   app.get("/api/supply-plan/xlsx", async (request, reply) => {
     const p = await planOf(request);
     const head = [`Планирование поставок WB: продажи ${ruDate(p.from)}–${ruDate(p.to)} (${p.days} дн.), целевой запас ${p.target} дн.${p.stockEstimated ? "; остаток WB по складам — оценка" : ""}`];

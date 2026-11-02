@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
 import { fmtDate } from "./fmt";
+import { FfActButtons } from "./ff-act";
 
 type Row = { itemId: string; sku: string; name: string; system: number; api: number; diff: number; shortage: number };
 type Draft = { id: string; sku: string; system: number; api: number; createdAt: string };
@@ -31,6 +32,7 @@ export function FfAdjust() {
       <table className="table"><thead><tr><th>{"\u0410\u0440\u0442\u0438\u043a\u0443\u043b"}</th><th>{"\u0412 \u0441\u0438\u0441\u0442\u0435\u043c\u0435"}</th><th>Celicom</th><th>{"\u041a\u043e\u0440\u0440\u0435\u043a\u0442\u0438\u0440\u043e\u0432\u043a\u0430"}</th><th>{"\u0427\u0435\u0440\u043d\u043e\u0432\u0438\u043a"}</th></tr></thead>
         <tbody>{diffs.map((r) => <tr key={r.itemId}><td>{r.sku}</td><td>{n(r.system)}</td><td>{n(r.api)}</td><td><b style={{ color: r.diff < 0 ? "#c62828" : "#2e7d32" }}>{r.diff > 0 ? "+" : ""}{n(r.diff)}</b></td><td>{data.drafts.some((d) => d.sku === r.sku) ? "\u0434\u0430" : ""}</td></tr>)}</tbody></table>
       <h3>{"\u041f\u0440\u0435\u0442\u0435\u043d\u0437\u0438\u0438 \u043a \u0424\u0424"}</h3>
+      <FfActButtons />
       <p><button onClick={prefill}>{"\u0417\u0430\u043f\u043e\u043b\u043d\u0438\u0442\u044c \u043f\u043e \u043d\u0435\u0434\u043e\u0441\u0442\u0430\u0447\u0430\u043c"}</button></p>
       <table className="table"><thead><tr><th>{"\u0422\u043e\u0432\u0430\u0440"}</th><th>{"\u041a\u043e\u043b-\u0432\u043e"}</th><th>{"\u041d\u0435\u0434\u043e\u0441\u0442\u0430\u0447\u0430 \u0441\u0435\u0439\u0447\u0430\u0441"}</th><th>{"\u041f\u0440\u0438\u0447\u0438\u043d\u0430"}</th><th>{"\u0421\u0442\u0430\u0442\u0443\u0441"}</th><th>{"\u041a\u043e\u043c\u043c\u0435\u043d\u0442\u0430\u0440\u0438\u0439"}</th><th>{"\u0421\u043e\u0437\u0434\u0430\u043d\u0430"}</th></tr></thead>
         <tbody>{data.claims.map((c) => (
