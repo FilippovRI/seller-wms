@@ -125,14 +125,14 @@ export function startSupplyWarehouses(q: Queryable, orgId: string) {
     const f = join(dir(), "wb-supplies.json");
     const data = readJson<{ at: string; rows: Supply[] }>(f, { at: "", rows: [] });
     const todo = data.rows.filter((r) => !r.warehouse && !(r as Supply & { whFetched?: boolean }).whFetched && (r.goods ?? []).length);
-    let done = 0;
+    let done = 0; p(`склады: 0 из ${todo.length}`);
     for (const r of todo) {
       const id = r.supplyId || r.preorderId;
       try {
         const d = (await wb(`https://supplies-api.wildberries.ru/api/v1/supplies/${id}?isPreorderID=${r.supplyId ? "false" : "true"}`, t)) as Row | null;
         r.warehouse = str(d?.actualWarehouseName || d?.warehouseName); (r as Supply & { whFetched?: boolean }).whFetched = true;
       } catch (e) { p(`${id}: ${(e as Error).message}`); }
-      if (++done % 10 === 0) { save(f, data); p(`склады: ${done} из ${todo.length}`); }
+      ++done; save(f, data); const left = todo.length - done; p(`склады: ${done} из ${todo.length}, осталось ~${Math.ceil(left * 20 / 60)} мин`);
     }
     save(f, data);
     return `Склады загружены: ${done} поставок`;
