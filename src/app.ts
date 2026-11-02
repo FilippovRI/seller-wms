@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { BASE, stripBase } from "./base.js";
+import { loginBlockedUntil, loginFailed, loginOk } from "./login-limit.js";
 import { wbLimitsStatus } from "./connectors/wb-limiter.js";
 import { overview, syncWbStocks } from "./wb-overview.js";
 import { syncWbCards } from "./wb-cards.js";
@@ -125,7 +127,12 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
     return value;
   }
 
-  const app = Fastify({ logger: false });
+  const app = Fastify({
+    logger: false,
+    // Apache on this PC proxies from 127.0.0.1; trust X-Forwarded-For only from it.
+    trustProxy: "127.0.0.1",
+    rewriteUrl: (req) => stripBase(req.url ?? "/") ?? "/__outside_base" + (req.url ?? "/"),
+  });
   await app.register(cors, { origin: true, credentials: true });
 
   app.setErrorHandler((error, request, reply) => {
@@ -158,6 +165,8 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
   app.post("/api/money-lock/lock", async (request) => lockMoney(sessTok(request)));
 
   app.get("/api/health", async () => ({ ok: true, version: APP_VERSION }));
+  app.get("/__outside_base/*", async (_request, reply) => reply.redirect(BASE));
+  app.get("/__outside_base", async (_request, reply) => reply.redirect(BASE));
 
   app.post("/api/login", async (request, reply) => {
     const body = asObject(request.body);
@@ -167,8 +176,11 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
       "SELECT id, password_hash FROM users WHERE organization_id = $1 AND login = $2",
       [orgId, login],
     );
+    const until = loginBlockedUntil(request.ip, login);
+    if (until) throw new HttpError(429, `Слишком много неверных попыток. Повторите через ${Math.ceil((until - Date.now()) / 60000)} мин`);
     const row = found.rows[0];
-    if (!row || !verifyPassword(password, row.password_hash)) throw new HttpError(401, "Неверный логин или пароль");
+    if (!row || !verifyPassword(password, row.password_hash)) { loginFailed(request.ip, login); throw new HttpError(401, "Неверный логин или пароль"); }
+    loginOk(request.ip, login);
     const token = await openSession(db, row.id);
     reply.header("set-cookie", sessionCookie(token));
     return userByToken(db, token);
@@ -969,6 +981,19 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
       [id, orgId, requiredString(body.login, "Логин"), hashPassword(requiredString(body.password, "Пароль")), role, role === "fulfillment" ? warehouseId : null],
     );
     return { id, login: body.login, role };
+  });
+
+  // Admin sets a new password for a user; all that user's sessions are closed.
+  app.put("/api/users/:id/password", async (request) => {
+    if (actor(request).role !== "admin") throw new HttpError(403, "Только администратор");
+    const id = (request.params as { id: string }).id;
+    const password = requiredString(asObject(request.body).password, "Пароль");
+    if (password.length < 8) throw new HttpError(400, "Пароль от 8 символов");
+    const found = await db.query("SELECT id FROM users WHERE id = $1 AND organization_id = $2", [id, orgId]);
+    if (!found.rows.length) throw new HttpError(404, "Пользователь не найден");
+    await db.query("UPDATE users SET password_hash = $1 WHERE id = $2", [hashPassword(password), id]);
+    await db.query("DELETE FROM sessions WHERE user_id = $1", [id]);
+    return { ok: true };
   });
 
   app.patch("/api/marketplace/accounts/:id", async (request) => {

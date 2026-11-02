@@ -1,9 +1,12 @@
 import { useEffect, useState } from "react";
 
+// Prefix for API calls when the app is published under a base path (Vite base).
+export const API_BASE = import.meta.env.BASE_URL.replace(/\/$/, "");
+
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const method = (init?.method ?? "GET").toUpperCase();
   const body = init?.body == null && method !== "GET" && method !== "HEAD" ? "{}" : init?.body;
-  const response = await fetch(path, {
+  const response = await fetch(path.startsWith("/") ? API_BASE + path : path, {
     ...init,
     body,
     credentials: "include",

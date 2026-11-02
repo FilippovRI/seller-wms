@@ -1,3 +1,4 @@
+import { BASE } from "./base.js";
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import type { Queryable } from "./db.js";
 import { HttpError } from "./http.js";
@@ -44,7 +45,7 @@ export function readCookie(header: string | undefined, name: string): string | n
 }
 
 export function sessionCookie(token: string, maxAge = 60 * 60 * 24 * 14): string {
-  return `wms_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAge}`;
+  return `wms_session=${token}; HttpOnly; Path=${BASE}; SameSite=Lax; Max-Age=${maxAge}`;
 }
 
 export async function openSession(q: Queryable, userId: string): Promise<string> {

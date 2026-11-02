@@ -2,10 +2,12 @@ import { createReadStream, existsSync, statSync } from "node:fs";
 import { dirname, extname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildApp } from "./app.js";
+import { BASE } from "./base.js";
 import { openDatabase } from "./db.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const webDir = join(here, "../dist/web");
+const tsdDir = join(here, "../dist/tsd");
 const types: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -34,6 +36,13 @@ const app = await buildApp(db);
 app.setNotFoundHandler((request, reply) => {
   const url = (request.url.split("?")[0] ?? "/").replace(/\/+$/, "") || "/";
   if (url.startsWith("/api")) return reply.code(404).send({ error: "Не найдено" });
+  if (url === "/tsd" || url.startsWith("/tsd/")) {
+    const rest = url.slice(5);
+    const tf = rest ? fileInside(tsdDir, rest) : null;
+    if (tf && existsSync(tf) && statSync(tf).isFile()) return send(reply, tf);
+    const ti = join(tsdDir, "index.html");
+    if (existsSync(ti)) return send(reply, ti);
+  }
   const page = url === "/" ? "index.html" : url.slice(1);
   const file = fileInside(webDir, page);
   if (file && existsSync(file) && statSync(file).isFile()) return send(reply, file);
@@ -43,4 +52,4 @@ app.setNotFoundHandler((request, reply) => {
 });
 const port = Number(process.env.PORT ?? 3000);
 await app.listen({ port, host: "0.0.0.0" });
-console.log(`Склад http://localhost:${port}`);
+console.log(`Склад http://localhost:${port}${BASE}`);

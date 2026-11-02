@@ -1,4 +1,7 @@
 import { FormEvent, useEffect, useState } from "react";
+
+// API sits one level above the TSD app: BASE/tsd/ -> BASE/api
+const API = import.meta.env.BASE_URL.replace(/tsd\/$/, "").replace(/\/$/, "");
 import { enqueue, markDone, markError, pending, validateScan, type QueuedScan } from "../../src/domain/offline-queue";
 
 interface TaskLine {
@@ -57,7 +60,7 @@ export function Terminal() {
   }, [queue]);
 
   useEffect(() => {
-    void fetch("/api/session").then((response) => setAuth(response.ok ? "in" : "out")).catch(() => setAuth("out"));
+    void fetch(API + "/api/session").then((response) => setAuth(response.ok ? "in" : "out")).catch(() => setAuth("out"));
   }, []);
 
   useEffect(() => {
@@ -77,7 +80,7 @@ export function Terminal() {
   }, [locationBarcode]);
 
   async function refresh() {
-    const response = await fetch("/api/tasks");
+    const response = await fetch(API + "/api/tasks");
     if (!response.ok) throw new Error("Не удалось загрузить задания");
     const body = await response.json() as { tasks: Task[] };
     const open = body.tasks.filter((item) => item.status === "open");
@@ -89,7 +92,7 @@ export function Terminal() {
     let current = next;
     for (const operation of pending(current)) {
       try {
-        const response = await fetch(`/api/tasks/${operation.taskId}/confirm`, {
+        const response = await fetch(API + `/api/tasks/${operation.taskId}/confirm`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -152,7 +155,7 @@ export function Terminal() {
         <h1>ТСД</h1>
         <form className="card" onSubmit={(event) => {
           event.preventDefault();
-          void fetch("/api/login", {
+          void fetch(API + "/api/login", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ login, password }),
