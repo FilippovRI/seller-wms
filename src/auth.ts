@@ -92,6 +92,12 @@ export async function closeSession(q: Queryable, token: string): Promise<void> {
 
 const readDirectories = ["/api/items", "/api/suppliers", "/api/warehouses", "/api/locations", "/api/customers", "/api/companies", "/api/employees", "/api/supplier-products", "/api/marketplace-products"];
 
+export function managerMoney(path: string): boolean {
+  return path === "/api/money" || path.startsWith("/api/money/") || path.startsWith("/api/money-lock")
+    || path === "/api/history/wb-realization" || path.startsWith("/api/backup") || path.startsWith("/api/marketplace/accounts")
+    || path.startsWith("/api/wb/limits");
+}
+
 export function deny(user: SessionUser, method: string, path: string): string | null {
   if (path === "/api/session" || path === "/api/logout") return null;
   if (path === "/api/guide/complete" && method === "POST") return null;
@@ -100,6 +106,8 @@ export function deny(user: SessionUser, method: string, path: string): string | 
   const settingsWrite = method !== "GET" && (path.startsWith("/api/companies") || /\/settings$/.test(path));
   // Менеджер: всё, кроме настроек, пользователей и токенов.
   if (user.role === "manager") {
+    // Деньги, взаиморасчёты, токены и бэкапы менеджеру закрыты.
+    if (managerMoney(path)) return "\u041d\u0435\u0434\u043e\u0441\u0442\u0430\u0442\u043e\u0447\u043d\u043e \u043f\u0440\u0430\u0432";
     if (path.startsWith("/api/users") || path.startsWith("/api/admin") || settingsWrite) return "\u041d\u0435\u0434\u043e\u0441\u0442\u0430\u0442\u043e\u0447\u043d\u043e \u043f\u0440\u0430\u0432";
     return null;
   }

@@ -8,8 +8,8 @@ describe("roles", () => {
     expect(deny(u("admin"), "POST", "/api/users")).toBeNull();
     expect(deny(u("admin"), "PUT", "/api/companies/1")).toBeNull();
   });
-  it("manager: everything except settings, users, tokens", () => {
-    expect(deny(u("manager"), "GET", "/api/money")).toBeNull();
+  it("manager: everything except settings, users, tokens, money", () => {
+    expect(deny(u("manager"), "GET", "/api/money")).not.toBeNull();
     expect(deny(u("manager"), "GET", "/api/marketplace/orders")).toBeNull();
     expect(deny(u("manager"), "POST", "/api/documents")).toBeNull();
     expect(deny(u("manager"), "GET", "/api/users")).not.toBeNull();

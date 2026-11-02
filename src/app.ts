@@ -317,7 +317,12 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
     return { id, ...party };
   });
 
-  app.get("/api/companies", async () => listCompanies(db, orgId));
+  app.get("/api/companies", async (request) => {
+    const list = await listCompanies(db, orgId);
+    if (actor(request).role === "admin") return list;
+    // Без токенов и финансовых настроек для не-админов.
+    return { ...list, companies: list.companies.map(({ finance: _f, marketplace: _m, ...rest }) => rest) };
+  });
 
   app.post("/api/companies", async (request) => {
     const body = asObject(request.body);
