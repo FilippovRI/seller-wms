@@ -40,7 +40,7 @@ import { assertMoney, isMoneyPath, isUnlocked, lockMoney, lockStatus, setMoneyPa
 import { partyStatement } from "./reports.js";
 import { searchCatalog } from "./search.js";
 import { ensureUsers, seedIfEmpty } from "./seed.js";
-import { loadPlanData, PLAN_HEAD, planRow, supplyPlan } from "./supply-plan.js";
+import { loadPlanData, monthRu, orderPlan, PLAN_HEAD, planRow, suggestPeriod, supplyPlan } from "./supply-plan.js";
 import { xlsx, ruDate } from "./xlsx.js";
 import { ffAct } from "./ff-act.js";
 import { loadAcceptance } from "./acceptance.js";
@@ -1131,10 +1131,29 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
     const qs = (request.query ?? {}) as Record<string, string>;
     const ov = await db.tx(async (q) => overview(q, orgId));
     const items = (ov.rows as Record<string, unknown>[]).filter((r) => r.nmId).map((r) => ({ nmId: String(r.nmId), sku: String(r.sku ?? ""), name: String(r.name ?? ""),
-      own: Number(r.own) || 0, ff: Number(r.ffApi) || Number(r.fulfillment) || 0 }));
-    return supplyPlan({ ...loadPlanData(), items, today: new Date().toISOString().slice(0, 10), days: Number(qs.days) || 30, target: Number(qs.target) || 30 });
+      own: Number(r.own) || 0, ff: Number(r.ffApi) || Number(r.fulfillment) || 0, itemId: r.itemId ? String(r.itemId) : null }));
+    const iso = (v?: string) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : undefined);
+    return supplyPlan({ ...loadPlanData(), items, today: new Date().toISOString().slice(0, 10), days: Number(qs.days) || 30, target: Number(qs.target) || 30,
+      from: iso(qs.from), to: iso(qs.to), excludeOos: qs.oos !== "0" });
   };
   app.get("/api/supply-plan", async (request) => planOf(request));
+  app.get("/api/supply-plan/suggest", async () => suggestPeriod(loadPlanData().sales, new Date().toISOString().slice(0, 10)));
+  const orderOf = async (request: FastifyRequest) => {
+    const qs = (request.query ?? {}) as Record<string, string>;
+    const ov = await db.tx(async (q) => overview(q, orgId));
+    const items = (ov.rows as Record<string, unknown>[]).filter((r) => r.nmId).map((r) => ({ nmId: String(r.nmId), sku: String(r.sku ?? ""), name: String(r.name ?? ""),
+      own: Number(r.own) || 0, ff: Number(r.ffApi) || Number(r.fulfillment) || 0, itemId: r.itemId ? String(r.itemId) : null }));
+    return orderPlan({ ...loadPlanData(), items, today: new Date().toISOString().slice(0, 10), months: Number(qs.months) || 3, cover: Number(String(qs.cover ?? "").replace(",", ".")) || 1.5 });
+  };
+  app.get("/api/order-plan", async (request) => orderOf(request));
+  app.get("/api/order-plan/xlsx", async (request, reply) => {
+    const p = await orderOf(request);
+    const today = new Date().toISOString().slice(0, 10);
+    return sendXlsx(reply, `Заказ поставщику ${ruDate(today)}.xlsx`, xlsx([{ name: "Заказ поставщику", widths: [16, 40, 12, ...p.periods.map(() => 10), 12, 10, 10, 10, 10, 10, 12, 12, 14], rows: [
+      ["Артикул", "Наименование", "nmId", ...p.periods.map((m) => monthRu(m.month) + (m.used ? "" : " (не учт.)")), "Средн./мес, шт", "Тренд, %", "WB, шт", "В пути, шт", "ФФ, шт", "НВРСК, шт", "Всего, шт", "Запас, мес", "Заказать, шт"],
+      ...p.rows.map((r) => [r.sku, r.name, r.nmId, ...r.months.map((m) => m.sold), r.avg, r.trend ?? "", r.wb, r.transit, r.ff, r.own, r.stock, r.coverMonths ?? "", r.need]),
+      [], [`Средние продажи за ${p.months} мес., целевой запас ${String(p.cover).replace(".", ",")} мес. Сформировано ${ruDate(today)}`]] }]));
+  });
   const accOf = async (request: FastifyRequest) => {
     const qs = (request.query ?? {}) as Record<string, string>;
     const skus = new Map((await db.tx(async (q) => (await q.query<{ barcode: string; sku: string }>("SELECT barcode, sku FROM items WHERE organization_id = $1", [orgId])).rows)).map((r) => [String(r.barcode), r.sku]));
