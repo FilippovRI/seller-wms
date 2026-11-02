@@ -1,4 +1,4 @@
-import { ean13Svg, qrSvg } from "../../src/labels.ts";
+import { ean13Svg, qrSvg } from "../../src/labels.js";
 
 export function escapeHtml(value: string) {
   return value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char] ?? char));

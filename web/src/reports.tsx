@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, useData } from "./api";
+import { useData } from "./api";
 import { escapeHtml, printSheet } from "./print";
 import { fmtDate, fmtDateTime } from "./fmt";
 

@@ -15,7 +15,7 @@ import { MoneyPage } from "./money";
 import { MarkingPage } from "./marking";
 import { FfReconcilePage } from "./ff-reconcile";
 import { SessionContext, type SessionUser } from "./session";
-import { APP_VERSION } from "../../src/version.ts";
+import { APP_VERSION } from "../../src/version.js";
 
 type LinkItem = readonly [string, string];
 

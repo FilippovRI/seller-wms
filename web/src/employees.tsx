@@ -1,5 +1,5 @@
 import { FormEvent, useState } from "react";
-import { menuCatalog } from "../../src/menus.ts";
+import { menuCatalog } from "../../src/menus.js";
 import { api, useData } from "./api";
 import { matches, SearchField } from "./find";
 import { printLabels } from "./print";

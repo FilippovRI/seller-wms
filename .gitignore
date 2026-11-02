@@ -7,3 +7,6 @@ android/app/build/
 *.log
 data-local/
 backups/
+t2.mjs
+t3.mjs
+jobs.mjs

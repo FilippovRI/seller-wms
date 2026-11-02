@@ -32,7 +32,7 @@ async function call(method: "GET" | "POST" | "PATCH" | "DELETE", url: string, pa
   return { status: response.statusCode, body: response.json() as any };
 }
 
-async function stock(itemId = ID.item, warehouseId = ID.own) {
+async function stock(itemId: string = ID.item, warehouseId: string = ID.own) {
   const rows = await db.query<{ on_hand: number; reserved: number }>(
     "SELECT COALESCE(SUM(on_hand), 0) AS on_hand, COALESCE(SUM(reserved), 0) AS reserved FROM balances WHERE item_id = $1 AND warehouse_id = $2",
     [itemId, warehouseId],

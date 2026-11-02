@@ -118,7 +118,7 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
 
   async function announce(value: unknown) {
     try {
-      if (value && typeof value === "object" && "type" in value) await notifyDocument(db, orgId, value);
+      if (value && typeof value === "object" && "type" in value) await notifyDocument(db, orgId, value as Parameters<typeof notifyDocument>[2]);
     } catch (error) {
       console.error(error);
     }
@@ -314,7 +314,7 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
 
   app.patch("/api/companies/:id", async (request) => {
     const id = (request.params as { id: string }).id;
-    return saveCompany(db, orgId, asObject(request.body), id);
+    return saveCompany(db, orgId, asObject(request.body), id as Parameters<typeof saveCompany>[3]);
   });
 
   app.delete("/api/companies/:id", async (request) => {

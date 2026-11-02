@@ -600,7 +600,7 @@ async function importOne(
   account: AccountRow,
   order: RemoteOrder,
   userId?: string | null,
-): Promise<{ externalId: string; status: string; orderId?: string; reason?: string }> {
+): Promise<{ externalId: string; status: string; orderId?: string; reason?: string; fresh?: boolean }> {
   const existing = await q.query<{ id: string; status: string }>(
     "SELECT id, status FROM marketplace_orders WHERE account_id = $1 AND external_id = $2",
     [account.id, order.externalId],
