@@ -43,6 +43,7 @@ import { ensureUsers, seedIfEmpty } from "./seed.js";
 import { loadPlanData, PLAN_HEAD, planRow, supplyPlan } from "./supply-plan.js";
 import { xlsx, ruDate } from "./xlsx.js";
 import { ffAct } from "./ff-act.js";
+import { loadAcceptance } from "./acceptance.js";
 import {
   assertOwnFulfillment,
   closeSession,
@@ -1134,6 +1135,24 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
     return supplyPlan({ ...loadPlanData(), items, today: new Date().toISOString().slice(0, 10), days: Number(qs.days) || 30, target: Number(qs.target) || 30 });
   };
   app.get("/api/supply-plan", async (request) => planOf(request));
+  const accOf = async (request: FastifyRequest) => {
+    const qs = (request.query ?? {}) as Record<string, string>;
+    const skus = new Map((await db.tx(async (q) => (await q.query<{ barcode: string; sku: string }>("SELECT barcode, sku FROM items WHERE organization_id = $1", [orgId])).rows)).map((r) => [String(r.barcode), r.sku]));
+    return loadAcceptance({ from: qs.from || undefined, to: qs.to || undefined, channel: qs.channel === "ff" || qs.channel === "own" ? qs.channel : undefined }, skus);
+  };
+  app.get("/api/acceptance", async (request) => accOf(request));
+  app.get("/api/acceptance/xlsx", async (request, reply) => {
+    const a = await accOf(request);
+    const ch = (c: string) => (c === "ff" ? "ФФ" : "Свои");
+    const basis: Record<string, string> = { ff: "документы ФФ", sheet: "таблица «Отгрузки»", plan: "план поставки WB" };
+    return sendXlsx(reply, `Приёмка WB ${ruDate(new Date().toISOString().slice(0, 10))}.xlsx`, xlsx([
+      { name: "Поставки", widths: [16, 12, 22, 8, 18, 12, 12, 14, 10], rows: [["Поставка", "Дата", "Склад WB", "Канал", "Отгружено по", "Отгружено, шт", "Принято, шт", "Расхождение, шт", "Статус"],
+        ...a.rows.map((r) => [r.supplyId, ruDate(r.date), r.warehouse, ch(r.channel), basis[r.basis], r.shipped, r.accepted, r.diff, r.done ? "принята" : "в процессе"])] },
+      { name: "Строки", widths: [16, 12, 18, 22, 14, 12, 12, 14], rows: [["Поставка", "Дата", "Склад WB", "Артикул", "Штрихкод", "Отгружено, шт", "Принято, шт", "Расхождение, шт"],
+        ...a.rows.filter((r) => r.done).flatMap((r) => r.lines.filter((l) => l.diff !== 0).map((l) => [r.supplyId, ruDate(r.date), r.warehouse, l.sku, l.barcode, l.shipped, l.accepted, l.diff]))] },
+      { name: "Недостачи по товарам", widths: [22, 16, 14, 12, 14, 12], rows: [["Артикул", "Штрихкод", "Отгружено, шт", "Принято, шт", "Недостача, шт", "Поставок"], ...a.items.map((i) => [i.sku, i.barcode, i.shipped, i.accepted, i.diff, i.supplies])] },
+    ]));
+  });
   app.get("/api/ff-act", async () => db.tx(async (q) => ffAct(q, orgId)));
   app.get("/api/ff-act/xlsx", async (_request, reply) => {
     const a = await db.tx(async (q) => ffAct(q, orgId));

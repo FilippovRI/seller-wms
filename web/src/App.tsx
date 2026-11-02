@@ -15,6 +15,7 @@ import { MoneyPage } from "./money";
 import { MarkingPage } from "./marking";
 import { FfReconcilePage } from "./ff-reconcile";
 import { SupplyPlanPage } from "./supply-plan";
+import { AcceptancePage } from "./acceptance";
 import { SessionContext, type SessionUser } from "./session";
 import { APP_VERSION } from "../../src/version.js";
 
@@ -35,6 +36,7 @@ const reportLinks: LinkItem[] = [
   ["/overview", "Где и сколько"], ["/history", "\u0418\u0441\u0442\u043e\u0440\u0438\u044f"], ["/money", "\u0414\u0435\u043d\u044c\u0433\u0438"], ["/marking", "\u0427\u0435\u0441\u0442\u043d\u044b\u0439 \u0437\u043d\u0430\u043a"], ["/ff-reconcile", "\u0421\u0432\u0435\u0440\u043a\u0430 \u0424\u0424"],
   ["/stock", "Остатки"],
   ["/supply-plan", "Планирование поставок"],
+  ["/acceptance", "Приёмка WB"],
   ["/reports/suppliers", "Ведомость по поставщикам"],
   ["/reports/shipments", "Ведомость по отгрузкам"],
 ];
@@ -198,6 +200,7 @@ function Shell({ user, onLogout }: { user: SessionUser; onLogout: () => void }) 
             <Route path="/reports/suppliers" element={gate(user, "/reports/suppliers", user.role !== "fulfillment", <StatementPage kind="suppliers" />)} />
             <Route path="/reports/shipments" element={gate(user, "/reports/shipments", user.role !== "fulfillment", <StatementPage kind="shipments" />)} />
             <Route path="/supply-plan" element={gate(user, "/supply-plan", user.role === "admin" || user.role === "manager", <SupplyPlanPage />)} />
+            <Route path="/acceptance" element={gate(user, "/acceptance", user.role === "admin" || user.role === "manager", <AcceptancePage />)} />
             <Route path="/market" element={gate(user, "/market", user.role === "admin" || user.role === "manager", <MarketPage />)} />
             <Route path="/admin/users" element={gate(user, "/admin/users", user.role === "admin", <UsersPage />)} />
             <Route path="/admin/tokens" element={gate(user, "/admin/tokens", user.role === "admin", <TokensPage />)} />
