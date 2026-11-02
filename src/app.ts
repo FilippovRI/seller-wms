@@ -6,6 +6,7 @@ import { scheduleWbDaily, startWbDaily, wbDailyState } from "./wb-daily.js";
 import { fbsStatus, loadSettings as fbsSettings, saveSettings as saveFbsSettings, scheduleFbs, startFbsJob } from "./fbs-sync.js";
 import { addExpense, deleteExpense, money, setCostPrice } from "./money.js";
 import { ffReconcile, startFfIncomes } from "./ff-reconcile.js";
+import { saveMap, shipReconcile, startSupplyWarehouses } from "./ship-reconcile.js";
 import { importFfHistory } from "./ff-import.js";
 import { backupState, runBackup, scheduleBackup } from "./backup.js";
 import { importCodes, marking, setStatus } from "./marking.js";
@@ -1048,6 +1049,9 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
     return { ...h, weeks, moneyLocked: true, daily: wbDailyState() };
   });
   app.get("/api/ff-reconcile", async () => db.tx(async (q) => ffReconcile(q, orgId)));
+  app.get("/api/ship-reconcile", async () => shipReconcile());
+  app.put("/api/ship-reconcile/map", async (req) => ({ map: saveMap(req.body as Record<string, string>) }));
+  app.post("/api/ship-reconcile/warehouses", async () => { await db.tx(async (q) => startSupplyWarehouses(q, orgId)); return { ok: true }; });
   app.post("/api/history/ff-incomes", async () => startFfIncomes());
   app.post("/api/ff-import", async (request) => db.tx(async (q) => importFfHistory(q, orgId, actor(request).id)));
   app.get("/api/backup", async () => backupState());

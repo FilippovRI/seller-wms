@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
 import { fmtDate } from "./fmt";
+import { ShipReconcile } from "./ship-reconcile";
 
 type R = { itemId: string; sku: string; name: string; sentDocs: number; sentManual: number; ffAccepted: number; ffPlan: number; ffShipped: number; wbAccepted: number; diffAccept: number; diffWb: number; note: string; ffTransfers: number; ffReturns: number; pickup: number; ffStock: number; realReceipts: number; identity: number; manualMonths: Record<string, number>; ffMonths: Record<string, number> };
 type S = { ffId: number; date: string; wbSupplyId: string; wbWarehouse: string; ffStatus: string; found: boolean; wbStatus: string; ffQty: number; wbQty: number; diff: number; lines: { sku: string; barcode: string; ff: number; wb: number }[] };
@@ -53,6 +54,7 @@ export function FfReconcilePage() {
             <td>{s.lines.map((l) => <div key={l.barcode}>{l.sku}: ФФ {n(l.ff)} / WB {n(l.wb)}</div>)}</td>
           </tr>))}</tbody>
       </table>
+      <ShipReconcile />
     </div>
   );
 }
