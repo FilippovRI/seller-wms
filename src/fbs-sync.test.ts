@@ -50,11 +50,12 @@ describe("FBS WB", () => {
     b = await bal(ID.own);
     expect(b).toEqual(base);
   });
-  it("fulfillment: write-off via sync", async () => {
+  it("fulfillment: since FF FBS start the write-off comes from Celicom, not from WB sync", async () => {
     const orders: Record<string, FbsOrder> = { c: { ...order("c", "2"), supplier: "complete" } };
     await applyAll(db.tx.bind(db), org, null, orders, settings);
     expect(orders.c.stage).toBe("written");
-    expect((await bal(ID.fulfillment)).onHand).toBe(2);
+    expect(orders.c.docId).toBeUndefined();
+    expect((await bal(ID.fulfillment)).onHand).toBe(3);
   });
   it("sync with fake WB, start date filter", async () => {
     const fetcher = async (url: string) => {

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Queryable } from "./db.js";
 import { HttpError } from "./http.js";
 import { start } from "./history.js";
+import { ffFbsStart, mergeFfFbsOrders } from "./ff-import.js";
 
 // Сверка с фулфилментом: наши отгрузки на ФФ vs приёмка ФФ; отгрузки ФФ на WB vs приёмка WB.
 const DIR = join(process.cwd(), "data");
@@ -18,10 +19,10 @@ function ffBase() {
   if (!c?.url || !c.token) throw new HttpError(400, "Не задан адрес и токен фулфилмента");
   return c.url + "/api/" + c.token;
 }
-async function list(base: string, path: string) {
+async function list(base: string, path: string, query = "") {
   const out: Row[] = [];
   for (let page = 1; page <= 1000; page++) {
-    const res = await fetch(`${base}/${path}/?limit=30&page=${page}`, { signal: AbortSignal.timeout(90_000) });
+    const res = await fetch(`${base}/${path}/?limit=30&page=${page}${query}`, { signal: AbortSignal.timeout(90_000) });
     if (!res.ok) throw new HttpError(502, "Celicom HTTP " + res.status + " " + path);
     const j = (await res.json()) as { data?: Record<string, Row> | Row[] };
     const l = Array.isArray(j.data) ? j.data : Object.values(j.data ?? {});
@@ -59,7 +60,15 @@ export function startFfIncomes() {
     const other: Record<string, unknown> = { at: new Date().toISOString() };
     for (const k of ["transferorders", "returnorders"]) { p(k); try { other[k] = await list(base, k + "/list"); } catch (e) { other[k] = []; p(k + ": " + (e as Error).message); } }
     save(join(DIR, "ff-other.json"), other);
-    return `Готово: ${incomes.length} поступлений, ${transit.length} транзитов, ${(other.transferorders as Row[]).length} перемещений`;
+    // Заказы FBS, собранные и отгруженные со склада ФФ, — только начиная с даты ffFbsStart() (см. ff-import.ts).
+    p("Заказы FBS");
+    let fbs = 0;
+    try {
+      const from = ffFbsStart(); const to = new Date(Date.now() + 864e5).toISOString().slice(0, 10);
+      const rows = await list(base, "orders/list", "&status_date=" + encodeURIComponent(JSON.stringify([from, to])));
+      fbs = mergeFfFbsOrders(rows);
+    } catch (e) { p("orders: " + (e as Error).message); }
+    return `Готово: ${incomes.length} поступлений, ${transit.length} транзитов, ${(other.transferorders as Row[]).length} перемещений, ${fbs} заказов FBS`;
   });
 }
 

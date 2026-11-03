@@ -5,6 +5,7 @@ import { allocateOwn } from "./domain/stock.js";
 import { loadState, saveDocument } from "./store.js";
 import { unpostDocument } from "./documents.js";
 import { wb, wbToken, start, jobs } from "./history.js";
+import { ffFbsStart } from "./ff-import.js";
 
 // FBS-заказы WB: резерв при new/confirm, списание при complete, распроведение при отмене.
 const MP = "https://marketplace-api.wildberries.ru";
@@ -104,6 +105,9 @@ export async function applyOrder(q: Queryable, orgId: string, userId: string | n
     const doc = await saveDocument(q, orgId, { type: "sale", status: "posted", payload: payload(o, ourWh, lines), externalId: ext, responsibleUserId: userId,
       command: { type: "shipment", warehouseId: ourWh, consumeReservation: false, lines: lines.map((l) => ({ itemId, locationId: l.locationId, qty: l.qty })) } as never });
     o.docId = (doc as { id: string }).id;
+  } else if (o.createdAt.slice(0, 10) >= ffFbsStart()) {
+    // Склад ФФ: списание приходит из программы ФФ (Celicom, cel:fbs:N), здесь только отмечаем — иначе было бы двойное списание.
+    o.stage = "written"; o.error = undefined; return;
   } else {
     const cur = state.balances.filter((b) => b.warehouseId === ourWh && b.itemId === itemId && !b.locationId).reduce((s, b) => s + b.onHand, 0);
     if (cur < 1) { o.error = "\u041d\u0435\u0442 \u043e\u0441\u0442\u0430\u0442\u043a\u0430 \u043d\u0430 \u0441\u043a\u043b\u0430\u0434\u0435 \u0424\u0424"; return; }
