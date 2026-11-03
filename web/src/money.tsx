@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { api, useData } from "./api";
 import { daysAgo, fmtDate, isoDay } from "./fmt";
 
@@ -76,7 +76,7 @@ function MoneyData({ onLock }: { onLock: () => void }) {
 
 
 interface Lock { configured: boolean; unlocked: boolean; canSet: boolean; lockedUntil: string | null; idleMinutes: number }
-export function MoneyPage() {
+export function MoneyPage({ render }: { render?: (onLock: () => void) => ReactNode } = {}) {
   const s = useData<Lock>("/api/money-lock");
   const [pw, setPw] = useState("");
   const [pw2, setPw2] = useState("");
@@ -92,7 +92,7 @@ export function MoneyPage() {
   if (!d) return <section><h1>{"\u0414\u0435\u043d\u044c\u0433\u0438"}</h1>{s.error ? <p style={{ color: "#c00" }}>{s.error}</p> : null}</section>;
   if (d.unlocked) return (
     <>
-      <MoneyData onLock={lock} />
+      {render ? render(lock) : <MoneyData onLock={lock} />}
       {d.canSet ? (
         <details style={{ marginTop: 16 }}><summary>{"\u0421\u043c\u0435\u043d\u0438\u0442\u044c \u043f\u0430\u0440\u043e\u043b\u044c \u0440\u0430\u0437\u0434\u0435\u043b\u0430 \u00ab\u0414\u0435\u043d\u044c\u0433\u0438\u00bb"}</summary>
           <form onSubmit={(e) => { e.preventDefault(); if (pw !== pw2) { setMsg("\u041f\u0430\u0440\u043e\u043b\u0438 \u043d\u0435 \u0441\u043e\u0432\u043f\u0430\u0434\u0430\u044e\u0442"); return; } void post("/api/money-lock/password", { oldPassword: old, password: pw }); }}>

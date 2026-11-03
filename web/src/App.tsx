@@ -12,6 +12,7 @@ import { StatementPage } from "./reports";
 import { OverviewPage } from "./overview";
 import { HistoryPage } from "./history";
 import { MoneyPage } from "./money";
+import { DashboardPage } from "./dashboard";
 import { MarkingPage } from "./marking";
 import { FfReconcilePage } from "./ff-reconcile";
 import { SupplyPlanPage } from "./supply-plan";
@@ -99,7 +100,7 @@ function Shell({ user, onLogout }: { user: SessionUser; onLogout: () => void }) 
     : [
         { title: "Справочники", links: catalogLinks },
         { title: "Документы", links: documentLinks },
-        { title: "Отчеты", links: user.role === "warehouse" || user.role === "manager" ? [...reportLinks.filter(([to]) => to !== "/money" && (user.role === "manager" || !MGR_ONLY.has(to))), ...(user.role === "manager" ? [["/market", "Маркетплейсы"] as LinkItem] : [])] : user.role === "admin" || user.role === "manager" ? [...reportLinks, ["/market", "Маркетплейсы"] as LinkItem] : reportLinks },
+        { title: "Отчеты", links: user.role === "warehouse" || user.role === "manager" ? [...reportLinks.filter(([to]) => to !== "/money" && (user.role === "manager" || !MGR_ONLY.has(to))), ...(user.role === "manager" ? [["/market", "Маркетплейсы"] as LinkItem] : [])] : user.role === "admin" ? [["/dashboard", "Дашборд"] as LinkItem, ...reportLinks, ["/market", "Маркетплейсы"] as LinkItem] : user.role === "manager" ? [...reportLinks, ["/market", "Маркетплейсы"] as LinkItem] : reportLinks },
         ...(user.role === "admin" ? [{ title: "Администрирование", links: adminLinks }] : []),
       ]
   ).map((section) => ({ ...section, links: shown(user, section.links) })).filter((section) => section.links.length > 0);
@@ -199,6 +200,7 @@ function Shell({ user, onLogout }: { user: SessionUser; onLogout: () => void }) 
             <Route path="/overview" element={gate(user, "/overview", user.role !== "fulfillment", <OverviewPage />)} />
             <Route path="/ff-reconcile" element={gate(user, "/ff-reconcile", user.role !== "fulfillment", <FfReconcilePage />)} />
 <Route path="/marking" element={gate(user, "/marking", user.role !== "fulfillment", <MarkingPage />)} />
+<Route path="/dashboard" element={gate(user, "/dashboard", user.role === "admin", <MoneyPage render={(onLock) => <DashboardPage onLock={onLock} />} />)} />
 <Route path="/money" element={gate(user, "/money", user.role === "admin", <MoneyPage />)} />
 <Route path="/history" element={gate(user, "/history", user.role !== "fulfillment", <HistoryPage />)} />
           <Route path="/stock" element={gate(user, "/stock", user.role !== "fulfillment", <StockPage />)} />

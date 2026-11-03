@@ -26,7 +26,7 @@ export function isUnlocked(token: string | null, touch = true): boolean {
 
 /** \u041f\u0443\u0442\u044c \u043e\u0442\u043d\u043e\u0441\u0438\u0442\u0441\u044f \u043a \u0434\u0435\u043d\u0435\u0436\u043d\u044b\u043c \u0434\u0430\u043d\u043d\u044b\u043c \u0438 \u0442\u0440\u0435\u0431\u0443\u0435\u0442 \u0440\u0430\u0437\u0431\u043b\u043e\u043a\u0438\u0440\u043e\u0432\u043a\u0438. */
 export function isMoneyPath(path: string): boolean {
-  return path === "/api/money" || path.startsWith("/api/money/");
+  return path === "/api/money" || path.startsWith("/api/money/") || path === "/api/dashboard" || path.startsWith("/api/dashboard/");
 }
 
 export function assertMoney(token: string | null) {

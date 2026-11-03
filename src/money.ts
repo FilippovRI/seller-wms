@@ -42,6 +42,7 @@ export function deleteExpense(id: string) {
 export function setCostPrice(body: Row) {
   const itemId = str(body.itemId);
   if (!itemId) throw new HttpError(400, "Не указан товар");
+  if (body.cost === null || body.cost === "") { const all = costPrices(); delete all[itemId]; save(F.cost, all); return { itemId, cost: null }; }
   const cost = Number(body.cost);
   if (!Number.isFinite(cost) || cost < 0) throw new HttpError(400, "Себестоимость должна быть числом не меньше 0");
   const all = costPrices();

@@ -46,9 +46,9 @@ export function HistoryPage() {
   const [msg, setMsg] = useState("");
   const running = Object.values(h.data?.jobs ?? {}).some((j) => j.running);
   useEffect(() => { if (!running) return; const t = setInterval(() => h.reload(), 5000); return () => clearInterval(t); }, [running]);
-  async function run(path: string) {
+  async function run(path: string, body?: object) {
     setMsg("");
-    try { await api(path, { method: "POST" }); h.reload(); } catch (e) { setMsg(e instanceof Error ? e.message : "Ошибка"); }
+    try { await api(path, { method: "POST", body: body ? JSON.stringify(body) : undefined }); h.reload(); } catch (e) { setMsg(e instanceof Error ? e.message : "Ошибка"); }
   }
   const job = (k: string) => { const j = h.data?.jobs[k]; return j ? (j.running ? "Идёт загрузка: " + j.progress : j.error ? "Ошибка: " + j.error : j.progress) : ""; };
   const [p, setP] = useState<Period>({ from: daysAgo(91), to: isoDay(new Date()) });
@@ -82,6 +82,7 @@ export function HistoryPage() {
       <h2>Отчёты о реализации</h2>
       <button onClick={() => run("/api/history/wb-daily")}>Заказы, продажи и остатки WB (ежедневно 06:00 МСК)</button> <small>{job("daily")}</small><br />
 {!isManager && <><button onClick={() => run("/api/history/wb-realization")}>Загрузить отчёты WB о реализации</button> <small>{job("rr")}</small></>}
+{!isManager && <> <button disabled={running} title="Догружает отчёты с начала прошлого месяца и добавляет к уже загруженным" onClick={() => run("/api/history/wb-realization", { recent: true })}>Догрузить последние отчёты</button></>}
       <Table head={cut(["Период", "Отчёт", "Продажи, шт", "Возвраты, шт", "К перечислению", "Логистика", "Хранение", "Штрафы", "Удержания", "Приёмка", "Итого"])}
         total={cut(["Итого", weeks.length + " отч.", ...["sales", "returns", "pay", "delivery", "storage", "penalty", "deduction", "acceptance", "total"].map((k) => tot(weeks, k))])}
         rows={weeks.map((r) => cut([d(r.from) + " – " + d(r.to), String(r.report), Number(r.sales), Number(r.returns), Number(r.pay), Number(r.delivery), Number(r.storage), Number(r.penalty), Number(r.deduction), Number(r.acceptance), Number(r.total)]))} />

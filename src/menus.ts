@@ -16,7 +16,7 @@ export const menuCatalog = [
   ["/documents?journal=sale", "Реализация"],
   ["/documents?journal=customer_return", "Возврат товаров клиента"],
   ["/tasks", "Задания склада"],
-  ["/overview", "Где и сколько"], ["/history", "\u0418\u0441\u0442\u043e\u0440\u0438\u044f"], ["/money", "\u0414\u0435\u043d\u044c\u0433\u0438"], ["/marking", "\u0427\u0435\u0441\u0442\u043d\u044b\u0439 \u0437\u043d\u0430\u043a"], ["/ff-reconcile", "\u0421\u0432\u0435\u0440\u043a\u0430 \u0424\u0424"],
+  ["/dashboard", "Дашборд"], ["/overview", "Где и сколько"], ["/history", "\u0418\u0441\u0442\u043e\u0440\u0438\u044f"], ["/money", "\u0414\u0435\u043d\u044c\u0433\u0438"], ["/marking", "\u0427\u0435\u0441\u0442\u043d\u044b\u0439 \u0437\u043d\u0430\u043a"], ["/ff-reconcile", "\u0421\u0432\u0435\u0440\u043a\u0430 \u0424\u0424"],
   ["/stock", "Остатки"],
   ["/supply-plan", "Планирование поставок"], ["/acceptance", "Приёмка WB"],
   ["/reports/suppliers", "Ведомость по поставщикам"],

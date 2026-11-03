@@ -132,12 +132,17 @@ export async function startWbSupplies(q: Queryable, orgId: string) {
   });
 }
 
-export async function startWbRealization(q: Queryable, orgId: string) {
+/** recent=true: догрузка только двух последних месяцев, строки объединяются с уже загруженными по rrId. */
+export async function startWbRealization(q: Queryable, orgId: string, recent = false) {
   const t = await wbToken(q, orgId);
   return start("rr", async (p) => {
     const rows: Row[] = [];
     const months: [string, string][] = [];
-    for (let d = new Date(Date.UTC(2024, 0, 1)); d < new Date(); d = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1))) {
+    const now = new Date();
+    const first = recent ? new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1)) : new Date(Date.UTC(2024, 0, 1));
+    const prev = recent ? readJson<{ at?: string; rows: Row[] }>(F.rr, { rows: [] }).rows : [];
+    const finish = () => { if (!recent) return rows; const m = new Map<number, Row>(); for (const x of prev) m.set(num(x.rrId), x); for (const x of rows) m.set(num(x.rrId), x); return [...m.values()]; };
+    for (let d = first; d < new Date(); d = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1))) {
       const e = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0));
       months.push([d.toISOString().slice(0, 10), e.toISOString().slice(0, 10)]);
     }
@@ -153,15 +158,27 @@ export async function startWbRealization(q: Queryable, orgId: string) {
         nmId: str(x.nmId ?? x.nm_id), sa: str(x.vendorCode ?? x.sa_name), barcode: str(x.barcode), doc: str(x.docTypeName ?? x.doc_type_name), oper: str(x.sellerOperName ?? x.supplier_oper_name), qty: num(x.quantity),
         retail: num(x.retailPriceWithDisc ?? x.retail_price_withdisc_rub), pay: num(x.forPay ?? x.ppvz_for_pay), delivery: num(x.deliveryService ?? x.delivery_rub), storage: num(x.paidStorage ?? x.storage_fee), penalty: num(x.penalty),
         deduction: num(x.deduction), acceptance: num(x.paidAcceptance ?? x.acceptance), office: str(x.officeName ?? x.office_name), srid: str(x.srid),
+        ...realizationExtra(x),
       });
       rrd = num(arr[arr.length - 1].rrdId ?? arr[arr.length - 1].rrd_id);
-      save(F.rr, { at: new Date().toISOString(), rows });
+      if (!recent) save(F.rr, { at: new Date().toISOString(), rows });
       if (arr.length < 100_000) break;
     }
     }
-    save(F.rr, { at: new Date().toISOString(), rows });
-    return `готово: ${rows.length} строк`;
+    const all = finish();
+    save(F.rr, { at: new Date().toISOString(), rows: all });
+    return recent ? `готово: обновлено ${rows.length} строк, всего ${all.length}` : `готово: ${rows.length} строк`;
   });
+}
+
+/** Доп. поля отчёта реализации для дашборда (эквайринг, комиссия, СПП, возмещения). */
+export function realizationExtra(x: Row): Row {
+  return {
+    retailPrice: num(x.retailPrice ?? x.retail_price), retailAmount: num(x.retailAmount ?? x.retail_amount), spp: num(x.spp ?? x.ppvz_spp_prc),
+    acquiring: num(x.acquiringFee ?? x.acquiring_fee), commission: num(x.ppvzSalesCommission ?? x.ppvz_sales_commission), rebill: num(x.rebillLogisticCost ?? x.rebill_logistic_cost),
+    pvzReward: num(x.ppvzReward ?? x.ppvz_reward), cashback: num(x.cashbackAmount ?? x.cashback_amount) + num(x.cashbackCommissionChange ?? x.cashback_commission_change),
+    ext: 1,
+  };
 }
 
 export function history() {

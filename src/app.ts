@@ -7,6 +7,7 @@ import { syncWbCards } from "./wb-cards.js";
 import { scheduleWbDaily, startWbDaily, wbDailyState } from "./wb-daily.js";
 import { fbsStatus, loadSettings as fbsSettings, saveSettings as saveFbsSettings, scheduleFbs, startFbsJob } from "./fbs-sync.js";
 import { addExpense, deleteExpense, money, setCostPrice } from "./money.js";
+import { dashboard, dashSettings, importCosts, setDashSettings } from "./dashboard.js";
 import { ffReconcile, startFfIncomes } from "./ff-reconcile.js";
 import { addClaim, createAdjustDrafts, ffAdjustState, postAdjustDrafts, prefillFromShortages, updateClaim } from "./ff-adjust.js";
 import { saveMap, shipReconcile, startSupplyWarehouses } from "./ship-reconcile.js";
@@ -1114,10 +1115,27 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
   app.post("/api/money/expenses", async (request) => addExpense(asObject(request.body)));
   app.post("/api/money/expenses/:id/delete", async (request) => deleteExpense((request.params as { id: string }).id));
   app.post("/api/money/cost", async (request) => setCostPrice(asObject(request.body)));
+  app.get("/api/dashboard", async (request) => { const qs = (request.query ?? {}) as { from?: string; to?: string }; return db.tx(async (q) => dashboard(q, orgId, String(qs.from ?? ""), String(qs.to ?? ""))); });
+  app.get("/api/dashboard/settings", async () => dashSettings());
+  app.post("/api/dashboard/settings", async (request) => setDashSettings(asObject(request.body)));
+  app.post("/api/dashboard/cost", async (request) => setCostPrice(asObject(request.body)));
+  app.post("/api/dashboard/cost-import", { bodyLimit: 15_000_000 }, async (request) => db.tx(async (q) => importCosts(q, orgId, asObject(request.body))));
+  app.get("/api/dashboard/xlsx", async (request, reply) => {
+    const qs = (request.query ?? {}) as { from?: string; to?: string };
+    const d = await db.tx(async (q) => dashboard(q, orgId, String(qs.from ?? ""), String(qs.to ?? "")));
+    const nz = (v: number | null) => (v === null ? "нет себестоимости" : v);
+    return sendXlsx(reply, `Дашборд ${ruDate(d.from)}-${ruDate(d.to)}.xlsx`, xlsx([
+      { name: "Показатели", widths: [44, 16, 16, 14, 12, 40], rows: [["Показатель", `${ruDate(d.from)} — ${ruDate(d.to)}`, `${ruDate(d.prevFrom)} — ${ruDate(d.prevTo)}`, "Изменение", "Изм., %", "Примечание"],
+        ...d.tiles.map((t) => [t.label, t.value === null ? (t.missing ?? "нет данных") : t.value, t.prev, t.delta, t.deltaPct, [t.sub, t.hint].filter(Boolean).join("; ")])] },
+      { name: "По артикулам", widths: [14, 18, 40, 9, 9, 9, 12, 12, 12, 12, 12, 12, 12, 12, 12, 12, 14, 10, 10], rows: [["nmId", "Артикул", "Товар", "Продано", "Возвраты", "Заказы", "Заказы, ₽", "Продажи, ₽", "Реализация", "К перечислению", "Логистика", "Хранение", "Комиссия", "Налог", "Себест. ед.", "Себестоимость", "Прибыль", "Маржа, %", "ROI, %"],
+        ...d.items.map((x) => [x.nmId, x.sku, x.name, x.sold, x.returned, x.orders, x.ordersRub, x.sales, x.realization, x.payout, x.logistics, x.storage, x.commission, x.tax, x.costPrice, nz(x.cost), nz(x.profit), x.margin, x.roi])] },
+      { name: "По дням", widths: [12, 14, 14, 14, 14], rows: [["Дата", "Продажи, ₽", "Реализация", "Прибыль", "Заказы, ₽"], ...d.byDay.map((x) => [ruDate(x.date), x.sales, x.realization, nz(x.profit), x.orders])] },
+    ]));
+  });
   app.post("/api/history/wb-daily", async () => { await runWbDaily(); return { ok: true }; });
   app.post("/api/history/ff-shipments", async () => { startFfShipments(); return { ok: true }; });
   app.post("/api/history/wb-supplies", async () => { await db.tx(async (q) => startWbSupplies(q, orgId)); return { ok: true }; });
-  app.post("/api/history/wb-realization", async () => { await db.tx(async (q) => startWbRealization(q, orgId)); return { ok: true }; });
+  app.post("/api/history/wb-realization", async (request) => { const recent = Boolean((asObject(request.body ?? {}) as { recent?: unknown }).recent); await db.tx(async (q) => startWbRealization(q, orgId, recent)); return { ok: true }; });
   app.get("/api/ff/config", async () => ffConfig());
   app.post("/api/ff/config", async (request) => setFfConfig((request.body ?? {}) as { url?: string; token?: string }));
   app.post("/api/ff/stocks/sync", async () => syncFfStocks());
