@@ -13,7 +13,9 @@ import { addClaim, createAdjustDrafts, ffAdjustState, postAdjustDrafts, prefillF
 import { saveMap, shipReconcile, startSupplyWarehouses } from "./ship-reconcile.js";
 import { importFfHistory } from "./ff-import.js";
 import { backupState, runBackup, scheduleBackup } from "./backup.js";
+import { errText, initJobStore, jobFinished, jobRuns, jobStarted, lastJobRuns, log, logError, logInfo, logWarn, readLog, trackJob } from "./logger.js";
 import { importCodes, marking, setStatus } from "./marking.js";
+import { bindFbsCodes, czCheckCodes, czPublic, czSignIn, czAuthKey, fbsCodes, importCodesFile, setCzSettings, unbindFbsCode } from "./cz.js";
 import { history, startFfShipments, startWbSupplies, startWbRealization } from "./history.js";
 import { ffConfig, setFfConfig, syncFfStocks } from "./ff-celicom.js";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
@@ -143,7 +145,9 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
   app.setErrorHandler((error, request, reply) => {
     if (error instanceof HttpError) return reply.code(error.status).send({ error: error.message });
     if (error instanceof StockError) return reply.code(400).send({ error: error.message });
-    console.error(error);
+    const status = (error as { statusCode?: number }).statusCode;
+    if (status && status >= 400 && status < 500) return reply.code(status).send({ error: error instanceof Error ? error.message : "Ошибка запроса" });
+    logError("api_error", { method: request.method, path: request.url.split("?")[0], user: (request as { user?: SessionUser }).user?.login, error: error instanceof Error ? error.message : String(error), stack: error instanceof Error ? error.stack?.split("\n").slice(0, 4).join(" | ") : undefined });
     const message = error instanceof Error ? error.message : "";
     return reply.code(500).send({ error: message ? `Внутренняя ошибка: ${message}` : "Внутренняя ошибка" });
   });
@@ -169,7 +173,35 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
   app.post("/api/money-lock/unlock", async (request) => unlockMoney(actor(request), sessTok(request), asObject(request.body)));
   app.post("/api/money-lock/lock", async (request) => lockMoney(sessTok(request)));
 
-  app.get("/api/health", async () => ({ ok: true, version: APP_VERSION }));
+  initJobStore(db.tx.bind(db));
+  app.addHook("onResponse", async (request, reply) => {
+    const path = request.url.split("?")[0] ?? "";
+    if (!path.startsWith("/api") || path === "/api/login") return;
+    const user = (request as { user?: SessionUser }).user;
+    const st = reply.statusCode;
+    const write = request.method !== "GET" && request.method !== "HEAD" && request.method !== "OPTIONS";
+    if (!write && st < 400) return;
+    const level = st >= 500 ? "error" : st === 401 || st === 403 || st === 429 ? "warn" : "info";
+    log(level, write ? "user_action" : "api_denied", { method: request.method, path, status: st, ms: Math.round(reply.elapsedTime), user: user?.login, role: user?.role, ip: request.ip, ...(write && request.params && Object.keys(request.params as object).length ? { params: request.params } : {}) });
+  });
+  const startedAt = Date.now();
+  const health = async () => {
+    let dbOk = true;
+    try { await db.query("SELECT 1"); } catch { dbOk = false; }
+    const last: Awaited<ReturnType<typeof lastJobRuns>> = dbOk ? await db.tx((q) => lastJobRuns(q)).catch(() => ({})) : {};
+    const jobsShort = Object.fromEntries(Object.entries(last).map(([k, v]) => [k, { status: v.status, at: v.finishedAt ?? v.startedAt }]));
+    return { ok: dbOk, version: APP_VERSION, uptimeSec: Math.round((Date.now() - startedAt) / 1000), db: dbOk ? "ok" : "error", jobs: jobsShort };
+  };
+  app.get("/api/health", async (_r, reply) => { const h = await health(); if (!h.ok) reply.code(503); return h; });
+  app.get("/health", async (_r, reply) => { const h = await health(); if (!h.ok) reply.code(503); return h; });
+  app.get("/api/admin/journal", async (request) => {
+    if (actor(request).role !== "admin") throw new HttpError(403, "Только администратор");
+    const qs = (request.query ?? {}) as Record<string, string | undefined>;
+    const runs = await db.tx((q) => jobRuns(q, { job: qs.job || undefined, status: qs.status || undefined, limit: Number(qs.limit) || 100 }));
+    const entries = readLog({ days: Number(qs.days) || 3, level: qs.level || "warn", event: qs.event || undefined, q: qs.q || undefined, limit: 300 });
+    const last = await db.tx((q) => lastJobRuns(q));
+    return { runs, last, entries };
+  });
   app.get("/__outside_base/*", async (_request, reply) => reply.redirect(BASE));
   app.get("/__outside_base", async (_request, reply) => reply.redirect(BASE));
 
@@ -182,10 +214,11 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
       [orgId, login],
     );
     const until = loginBlockedUntil(request.ip, login);
-    if (until) throw new HttpError(429, `Слишком много неверных попыток. Повторите через ${Math.ceil((until - Date.now()) / 60000)} мин`);
+    if (until) { logWarn("login_blocked", { login, ip: request.ip }); throw new HttpError(429, `Слишком много неверных попыток. Повторите через ${Math.ceil((until - Date.now()) / 60000)} мин`); }
     const row = found.rows[0];
-    if (!row || !verifyPassword(password, row.password_hash)) { loginFailed(request.ip, login); throw new HttpError(401, "Неверный логин или пароль"); }
+    if (!row || !verifyPassword(password, row.password_hash)) { loginFailed(request.ip, login); logWarn("login_failed", { login, ip: request.ip }); throw new HttpError(401, "Неверный логин или пароль"); }
     loginOk(request.ip, login);
+    logInfo("login_ok", { login, ip: request.ip });
     const token = await openSession(db, row.id);
     reply.header("set-cookie", sessionCookie(token));
     return userByToken(db, token);
@@ -1074,8 +1107,9 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
 
   app.get("/api/wb/limits", async () => ({ categories: wbLimitsStatus() }));
   app.post("/api/wb/stocks/sync", async () => db.tx(async (q) => syncWbStocks(q, orgId)));
-  const runFbs = () => { try { startFbsJob(db.tx.bind(db), orgId, null); } catch { /* already running */ } };
-  const runWbDaily = () => { runFbs(); return db.tx(async (q) => startWbDaily(q, orgId, () => db.tx(async (q2) => syncWbStocks(q2, orgId)))); };
+  const runFbs = (trigger = "manual") => { try { startFbsJob(db.tx.bind(db), orgId, null, trigger); } catch { /* already running */ } };
+  const runWbDaily = (trigger = "manual") => { runFbs(trigger); return db.tx(async (q) => startWbDaily(q, orgId, () => db.tx(async (q2) => syncWbStocks(q2, orgId)), trigger))
+    .catch(async (e) => { const run = await jobStarted("daily", trigger); await jobFinished(run, "daily", false, errText(e)); throw e; }); };
   app.get("/api/marketplace/fbs", async () => fbsStatus());
   app.post("/api/marketplace/fbs/settings", async (request) => {
     const b = (request.body ?? {}) as { startDate?: string; map?: Record<string, string> };
@@ -1107,10 +1141,20 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
   app.post("/api/history/ff-incomes", async () => startFfIncomes());
   app.post("/api/ff-import", async (request) => db.tx(async (q) => importFfHistory(q, orgId, actor(request).id)));
   app.get("/api/backup", async () => backupState());
-  app.post("/api/backup", async () => runBackup());
+  app.post("/api/backup", async () => trackJob("backup", async () => { const r = runBackup(); if (r.last.error) throw new HttpError(500, r.last.error); return r; }, "manual", (r) => r.last.name));
   app.get("/api/marking", async (request) => db.tx(async (q) => marking(q, orgId, String(((request.query ?? {}) as { itemId?: string }).itemId ?? ""))));
   app.post("/api/marking/import", async (request) => db.tx(async (q) => importCodes(q, orgId, asObject(request.body))));
   app.post("/api/marking/status", async (request) => db.tx(async (q) => setStatus(q, orgId, asObject(request.body))));
+  // Честный знак: настройки и вход — только администратор (/api/admin закрыт для менеджера в deny())
+  app.get("/api/admin/cz", async () => czPublic());
+  app.post("/api/admin/cz", async (request) => setCzSettings(asObject(request.body)));
+  app.post("/api/admin/cz/auth-key", async () => czAuthKey());
+  app.post("/api/admin/cz/signin", async (request) => czSignIn(asObject(request.body)));
+  app.post("/api/marking/cz/check", async (request) => czCheckCodes(Array.isArray(asObject(request.body).codes) ? (asObject(request.body).codes as unknown[]).map(String) : []));
+  app.post("/api/marking/import-file", { bodyLimit: 15_000_000 }, async (request) => db.tx(async (q) => importCodesFile(q, orgId, asObject(request.body))));
+  app.get("/api/marking/fbs", async (request) => db.tx(async (q) => fbsCodes(q, orgId, ((request.query ?? {}) as { orderId?: string }).orderId)));
+  app.post("/api/marking/fbs/:orderId", async (request) => db.tx(async (q) => bindFbsCodes(q, orgId, (request.params as { orderId: string }).orderId, asObject(request.body))));
+  app.delete("/api/marking/fbs-code", async (request) => db.tx(async (q) => unbindFbsCode(q, orgId, String(((request.query ?? {}) as { code?: string }).code ?? ""))));
   app.get("/api/money", async (request) => { const qs = (request.query ?? {}) as { from?: string; to?: string }; return db.tx(async (q) => money(q, orgId, String(qs.from ?? ""), String(qs.to ?? ""))); });
   app.post("/api/money/expenses", async (request) => addExpense(asObject(request.body)));
   app.post("/api/money/expenses/:id/delete", async (request) => deleteExpense((request.params as { id: string }).id));
@@ -1138,7 +1182,7 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
   app.post("/api/history/wb-realization", async (request) => { const recent = Boolean((asObject(request.body ?? {}) as { recent?: unknown }).recent); await db.tx(async (q) => startWbRealization(q, orgId, recent)); return { ok: true }; });
   app.get("/api/ff/config", async () => ffConfig());
   app.post("/api/ff/config", async (request) => setFfConfig((request.body ?? {}) as { url?: string; token?: string }));
-  app.post("/api/ff/stocks/sync", async () => syncFfStocks());
+  app.post("/api/ff/stocks/sync", async () => trackJob("celicom_stocks", () => syncFfStocks(), "manual"));
   app.post("/api/wb/cards/sync", async () => db.tx(async (q) => syncWbCards(q, orgId)));
   app.get("/api/overview", async () => db.tx(async (q) => overview(q, orgId)));
 
@@ -1309,8 +1353,8 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
   });
 
   if (!process.env.VITEST) scheduleBackup();
-  if (!process.env.VITEST) { const t = scheduleFbs(runFbs); app.addHook("onClose", async () => clearInterval(t)); }
-  if (!process.env.VITEST) { const timer = scheduleWbDaily(runWbDaily); app.addHook("onClose", async () => clearInterval(timer)); }
+  if (!process.env.VITEST) { const t = scheduleFbs(() => runFbs("schedule")); app.addHook("onClose", async () => clearInterval(t)); }
+  if (!process.env.VITEST) { const timer = scheduleWbDaily(() => runWbDaily("schedule")); app.addHook("onClose", async () => clearInterval(timer)); }
   return app;
 }
 

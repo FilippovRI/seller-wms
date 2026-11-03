@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
 import { fmtDateTime } from "./fmt";
+import { CzPanel } from "./cz-panel";
+import { useSession } from "./session";
 
 type S = "in_stock" | "shipped" | "sold";
 interface D {
@@ -19,6 +21,7 @@ export function MarkingPage() {
   const [status, setStatus] = useState<S>("sold");
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [msg, setMsg] = useState("");
+  const user = useSession();
   const load = async () => { try { setD(await api<D>("/api/marking" + (item ? "?itemId=" + item : ""))); } catch (e) { setMsg(e instanceof Error ? e.message : "Ошибка"); } };
   useEffect(() => { setSel(new Set()); void load(); }, [item]);
   const run = async (f: () => Promise<string>) => { try { setMsg(await f()); await load(); } catch (e) { setMsg(e instanceof Error ? e.message : "Ошибка"); } };
@@ -26,7 +29,7 @@ export function MarkingPage() {
   return (
     <section>
       <h1>Честный знак</h1>
-      <p><small>Локальный учёт кодов маркировки (без обмена с ГИС МТ). Коды из проведённых приёмок и отгрузок на ТСД учитываются автоматически; здесь можно загрузить коды списком/CSV и отметить отгрузку или продажу.</small></p>
+      <p><small>Учёт кодов маркировки. Обмен с ГИС МТ — в блоке ниже (по умолчанию песочница). Коды из проведённых приёмок и отгрузок на ТСД учитываются автоматически; здесь можно загрузить коды списком/CSV и отметить отгрузку или продажу.</small></p>
       {msg ? <p>{msg}</p> : null}
       {d ? (
         <>
@@ -52,6 +55,7 @@ export function MarkingPage() {
           ) : null}
         </>
       ) : <p>Загрузка…</p>}
+      <CzPanel admin={user?.role === "admin"} onChange={() => void load()} />
     </section>
   );
 }

@@ -25,6 +25,7 @@ export const menuCatalog = [
   ["/admin/users", "Пользователи и роли"],
   ["/admin/tokens", "Токены кабинетов"],
   ["/admin/notifications", "Уведомления"],
+  ["/admin/journal", "Журнал"],
   ["/tracker", "Бэклог разработки"],
   ["/fulfillment", "Фулфилмент"],
 ] as const;

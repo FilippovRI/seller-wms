@@ -1,4 +1,5 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
+import { trackJob } from "./logger.js";
 import { join, resolve } from "node:path";
 
 // Резервная копия: каталог БД (DATA_DIR) и data/*.json в backups/<дата-время>, хранится 14 последних.
@@ -30,6 +31,6 @@ export function backupState() {
 // Ежедневно в 03:00 МСК.
 export function scheduleBackup() {
   const next = () => { const now = Date.now(); const msk = new Date(now + 3 * 3600_000); const t = Date.UTC(msk.getUTCFullYear(), msk.getUTCMonth(), msk.getUTCDate(), 3) - 3 * 3600_000; return (t > now ? t : t + 86400_000) - now; };
-  const tick = () => { runBackup(); setTimeout(tick, next()); };
+  const tick = () => { void trackJob("backup", async () => { const r = runBackup(); if (r.last.error) throw new Error(r.last.error); return r.last.name; }).catch(() => {}); setTimeout(tick, next()); };
   setTimeout(tick, next());
 }

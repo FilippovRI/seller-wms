@@ -48,7 +48,7 @@ function merge<T extends { lastChangeDate: string }>(f: string, prev: Store<T>, 
   return fresh.length;
 }
 
-export async function startWbDaily(q: Queryable, orgId: string, stocks: () => Promise<unknown>) {
+export async function startWbDaily(q: Queryable, orgId: string, stocks: () => Promise<unknown>, trigger = "manual") {
   const token = await wbToken(q, orgId);
   return start("daily", async (p) => {
     const o = wbOrders();
@@ -67,7 +67,7 @@ export async function startWbDaily(q: Queryable, orgId: string, stocks: () => Pr
     const now = new Date();
     save(F.state, { lastRunDay: mskDay(now), lastRunAt: now.toISOString() });
     return `Готово: заказов +${on}, продаж/возвратов +${sn}${st}`;
-  });
+  }, trigger);
 }
 
 const mskDay = (d: Date) => new Date(d.getTime() + 3 * 3600_000).toISOString().slice(0, 10);

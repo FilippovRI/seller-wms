@@ -6,14 +6,15 @@ import { HttpError } from "./http.js";
 // Честный знак — локальный учёт кодов без API ГИС МТ.
 // Коды из проведённых документов (таблица marking_codes: in_stock / shipped) + реестр data/marking.json
 // (импорт вставкой/CSV, статус «продан», ссылки на документы приёмки и отгрузки).
-const FILE = join(process.cwd(), "data", "marking.json");
+const mdir = () => process.env.MARKING_DIR ?? join(process.cwd(), "data");
+const FILE_ = () => join(mdir(), "marking.json");
 export type MarkStatus = "in_stock" | "shipped" | "sold";
 export const MARK_STATUS: Record<MarkStatus, string> = { in_stock: "На складе", shipped: "Отгружен", sold: "Продан" };
 interface Entry { itemId: string; status: MarkStatus; receiptDocId?: string; shipmentDocId?: string; importedAt: string; changedAt: string }
 type Reg = Record<string, Entry>;
 const str = (v: unknown) => (v === null || v === undefined ? "" : String(v));
-function load(): Reg { try { return existsSync(FILE) ? JSON.parse(readFileSync(FILE, "utf8")) : {}; } catch { return {}; } }
-function save(r: Reg) { mkdirSync(join(process.cwd(), "data"), { recursive: true }); writeFileSync(FILE, JSON.stringify(r)); }
+function load(): Reg { try { return existsSync(FILE_()) ? JSON.parse(readFileSync(FILE_(), "utf8")) : {}; } catch { return {}; } }
+function save(r: Reg) { mkdirSync(mdir(), { recursive: true }); writeFileSync(FILE_(), JSON.stringify(r)); }
 
 /** Код из строки: первый столбец CSV, без кавычек и пробелов; служебный символ GS сохраняется. */
 export function parseCodes(text: string) {

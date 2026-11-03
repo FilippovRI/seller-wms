@@ -1,4 +1,5 @@
 import { HttpError } from "../http.js";
+import { logHttp } from "../logger.js";
 import { wbRequest } from "./wb-limiter.js";
 import {
   buildOzonStockBody,
@@ -85,12 +86,14 @@ async function requestJson(
   url: string,
   init: { method?: string; headers?: Record<string, string>; body?: unknown },
 ): Promise<unknown> {
+  const t0 = Date.now();
   const response = await fetch(url, {
     method: init.method ?? "POST",
     headers: { "Content-Type": "application/json", ...init.headers },
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
     signal: AbortSignal.timeout(20_000),
   });
+  logHttp("marketplace", init.method ?? "POST", url, response.status, t0);
   const text = await response.text();
   const parsed = text ? JSON.parse(text) : {};
   if (!response.ok) {

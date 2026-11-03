@@ -6,7 +6,7 @@ export function mysqlSchema(statement: string): string {
   sql = sql.replace(/\btimestamptz\b/g, "datetime(3)");
   sql = sql.replace(/\bboolean\b/g, "tinyint(1)");
   sql = sql.replace(/\btext\b/g, "varchar(191)");
-  sql = sql.replace(/\b(description|wb_token|wb_finance_token|title|telegram_token|max_token|menus)\s+varchar\(191\)/g, "$1 varchar(4000)");
+  sql = sql.replace(/\b(description|wb_token|wb_finance_token|title|telegram_token|max_token|menus|result)\s+varchar\(191\)/g, "$1 varchar(4000)");
   sql = sql.replace(/DEFAULT now\(\)/gi, "DEFAULT CURRENT_TIMESTAMP");
   sql = sql.replace(/DEFAULT false/gi, "DEFAULT 0");
   sql = sql.replace(/DEFAULT true/gi, "DEFAULT 1");

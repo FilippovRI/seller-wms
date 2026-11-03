@@ -603,7 +603,7 @@ describe("контур селлера", () => {
 
   it("показывает версию и записывает документы только с организацией", async () => {
     const health = await call("GET", "/api/health");
-    expect(health.body).toEqual({ ok: true, version: "0.4.9" });
+    expect(health.body).toMatchObject({ ok: true, version: "0.4.9", db: "ok" });
 
     const companies = await call("GET", "/api/companies");
     const companyId = companies.body.companies[0].id as string;

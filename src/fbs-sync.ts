@@ -175,11 +175,11 @@ export async function applyAll(tx: Tx, orgId: string, userId: string | null, ord
   return `\u0440\u0435\u0437\u0435\u0440\u0432 ${c.reserved}, \u0441\u043f\u0438\u0441\u0430\u043d\u043e ${c.written}, \u043e\u0442\u043c\u0435\u043d\u0435\u043d\u043e ${c.canceled}, \u043e\u0448\u0438\u0431\u043e\u043a ${c.errors}`;
 }
 
-export function startFbsJob(tx: Tx, orgId: string, userId: string | null) {
+export function startFbsJob(tx: Tx, orgId: string, userId: string | null, trigger = "manual") {
   if (jobs.fbs?.running) return jobs.fbs;
   return start("fbs", (p) => syncFbs(tx, orgId, userId, undefined, p).catch((e) => {
     const s = loadSettings(); s.lastRun = new Date().toISOString(); s.lastError = e instanceof Error ? e.message : String(e); saveSettings(s); throw e;
-  }));
+  }), trigger);
 }
 export function scheduleFbs(run: () => void) {
   return setInterval(run, 15 * 60_000);

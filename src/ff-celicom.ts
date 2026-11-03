@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { errText, logHttp } from "./logger.js";
 import { join } from "node:path";
 import { HttpError } from "./http.js";
 
@@ -35,7 +36,9 @@ export async function syncFfStocks() {
   try {
     const rows: FfRow[] = [];
     for (let page = 1; page <= 500; page++) {
-      const res = await fetch(c.url + "/api/" + c.token + "/items/get/?limit=30&page=" + page, { signal: AbortSignal.timeout(60000) });
+      const t0 = Date.now(); const url = c.url + "/api/" + c.token + "/items/get/?limit=30&page=" + page;
+      const res = await fetch(url, { signal: AbortSignal.timeout(60000) }).catch((e) => { logHttp("celicom", "GET", url, null, t0, { error: errText(e) }); throw e; });
+      logHttp("celicom", "GET", url, res.status, t0, { page });
       if (!res.ok) throw new HttpError(502, "Celicom HTTP " + res.status);
       const list = (await res.json()) as Record<string, unknown>[];
       if (!Array.isArray(list) || !list.length) break;

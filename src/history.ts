@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Queryable } from "./db.js";
 import { HttpError } from "./http.js";
 import { wbRequest } from "./connectors/wb-limiter.js";
+import { errText, jobFinished, jobStarted, logHttp } from "./logger.js";
 
 // История: отгрузки фулфилмента (Celicom), поставки WB, отчёты WB о реализации.
 // Всё пишется в data/*.json; задачи идут в фоне, по одной, с соблюдением лимитов WB.
@@ -16,10 +17,11 @@ function readJson<T>(f: string, d: T): T { try { return existsSync(f) ? JSON.par
 function save(f: string, v: unknown) { mkdirSync(DIR, { recursive: true }); writeFileSync(f, JSON.stringify(v)); }
 
 export const jobs: Record<string, { running: boolean; progress: string; error: string; at: string }> = {};
-export function start(name: string, fn: (p: (s: string) => void) => Promise<string>) {
+export function start(name: string, fn: (p: (s: string) => void) => Promise<string>, trigger = "manual") {
   if (jobs[name]?.running) throw new HttpError(409, "Уже идёт загрузка");
   const j: { running: boolean; progress: string; error: string; at: string } = (jobs[name] = { running: true, progress: "старт", error: "", at: new Date().toISOString() });
-  fn((s) => { j.progress = s; }).then((s) => { j.progress = s; }).catch((e) => { j.error = e instanceof Error ? e.message : String(e); }).finally(() => { j.running = false; j.at = new Date().toISOString(); });
+  const run = jobStarted(name, trigger);
+  fn((s) => { j.progress = s; }).then(async (s) => { await jobFinished(await run, name, true, String(s ?? "")); return s; }, async (e) => { await jobFinished(await run, name, false, errText(e)); throw e; }).then((s) => { j.progress = s; }).catch((e) => { j.error = e instanceof Error ? e.message : String(e); }).finally(() => { j.running = false; j.at = new Date().toISOString(); });
   return j;
 }
 
@@ -55,7 +57,9 @@ function ffCfg() {
 async function ffList(base: string, path: string, extra = "") {
   const out: Row[] = [];
   for (let page = 1; page <= 1000; page++) {
-    const res = await fetch(`${base}/${path}/?limit=30&page=${page}${extra}`, { signal: AbortSignal.timeout(90_000) });
+    const t0 = Date.now(); const url = `${base}/${path}/?limit=30&page=${page}${extra}`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(90_000) }).catch((e) => { logHttp("celicom", "GET", url, null, t0, { error: errText(e) }); throw e; });
+    logHttp("celicom", "GET", url, res.status, t0, { page });
     if (!res.ok) throw new HttpError(502, "Celicom HTTP " + res.status);
     const j = (await res.json()) as { data?: Record<string, Row> | Row[] };
     const list = Array.isArray(j.data) ? j.data : Object.values(j.data ?? {});

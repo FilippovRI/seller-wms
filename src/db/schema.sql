@@ -318,3 +318,26 @@ CREATE TABLE IF NOT EXISTS tracker_items (
   status text NOT NULL CHECK (status IN ('open', 'in_progress', 'done')),
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+CREATE TABLE IF NOT EXISTS job_runs (
+  id varchar(64) PRIMARY KEY,
+  job varchar(64) NOT NULL,
+  trigger_kind varchar(32) NOT NULL DEFAULT 'schedule',
+  status varchar(16) NOT NULL,
+  started_at bigint NOT NULL,
+  finished_at bigint,
+  duration_ms bigint,
+  result text
+);
+
+CREATE INDEX IF NOT EXISTS job_runs_job_started ON job_runs (job, started_at);
+
+CREATE TABLE IF NOT EXISTS cz_fbs_codes (
+  organization_id uuid NOT NULL REFERENCES organizations(id),
+  code text NOT NULL,
+  order_id varchar(64) NOT NULL,
+  item_id uuid,
+  created_at bigint NOT NULL,
+  sent_at bigint,
+  PRIMARY KEY (organization_id, code)
+);
