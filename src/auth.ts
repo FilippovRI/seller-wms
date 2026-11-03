@@ -103,6 +103,7 @@ export function deny(user: SessionUser, method: string, path: string): string | 
   if (path === "/api/guide/complete" && method === "POST") return null;
   if (path === "/api/search" && method === "GET") return null;
   if (user.role === "admin") return null;
+  if (path.startsWith("/api/ff-inventory") && user.role !== "manager") return "Недостаточно прав";
   // Финансовый дашборд — только администратор.
   if (path === "/api/dashboard" || path.startsWith("/api/dashboard/")) return "Недостаточно прав";
   const settingsWrite = method !== "GET" && (path.startsWith("/api/companies") || /\/settings$/.test(path));

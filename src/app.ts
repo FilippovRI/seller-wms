@@ -9,6 +9,7 @@ import { fbsStatus, loadSettings as fbsSettings, saveSettings as saveFbsSettings
 import { addExpense, deleteExpense, money, setCostPrice } from "./money.js";
 import { dashboard, dashSettings, importCosts, setDashSettings } from "./dashboard.js";
 import { ffReconcile, startFfIncomes } from "./ff-reconcile.js";
+import { deleteInventory, importInventoryFile, inventoryDetail, inventoryDraft, inventoryList, inventorySettings, loadFromApi, setInventorySettings } from "./ff-inventory.js";
 import { addClaim, createAdjustDrafts, ffAdjustState, postAdjustDrafts, prefillFromShortages, updateClaim } from "./ff-adjust.js";
 import { saveMap, shipReconcile, startSupplyWarehouses } from "./ship-reconcile.js";
 import { importFfHistory } from "./ff-import.js";
@@ -1130,6 +1131,30 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
   });
   app.get("/api/ff-reconcile", async () => db.tx(async (q) => ffReconcile(q, orgId)));
   app.get("/api/ship-reconcile", async () => shipReconcile());
+  // Инвентаризации ФФ: только admin/manager (см. auth.deny), без денег.
+  app.get("/api/ff-inventory", async (request) => { const qs = (request.query ?? {}) as Record<string, string>; return { settings: inventorySettings(), list: inventoryList(qs) }; });
+  app.get("/api/ff-inventory/settings", async () => inventorySettings());
+  app.post("/api/ff-inventory/settings", async (request) => { if (actor(request).role !== "admin") throw new HttpError(403, "Только администратор"); return setInventorySettings(asObject(request.body ?? {})); });
+  app.post("/api/ff-inventory/load", async () => trackJob("ff_inventory", () => loadFromApi(), "manual"));
+  app.post("/api/ff-inventory/import", async (request) => importInventoryFile(asObject(request.body ?? {})));
+  app.get("/api/ff-inventory/item", async (request) => db.tx((q) => inventoryDetail(q, orgId, String(((request.query ?? {}) as Record<string, string>).key ?? ""))));
+  app.post("/api/ff-inventory/delete", async (request) => deleteInventory(String(asObject(request.body ?? {}).key ?? "")));
+  app.post("/api/ff-inventory/draft", async (request) => db.tx((q) => inventoryDraft(q, orgId, String(asObject(request.body ?? {}).key ?? ""), actor(request).id)));
+  app.get("/api/ff-inventory/xlsx", async (request, reply) => {
+    const qs = (request.query ?? {}) as Record<string, string>;
+    if (qs.key) {
+      const d = await db.tx((q) => inventoryDetail(q, orgId, qs.key!));
+      return sendXlsx(reply, `Инвентаризация ФФ ${d.inventory.number}.xlsx`, xlsx([{ name: "Инвентаризация", widths: [16, 16, 40, 12, 12, 12, 14, 14], rows: [
+        ["Артикул", "Штрихкод", "Товар", "Учёт ФФ", "Факт", "Разница ФФ", "Наш учёт на дату", "Факт − наш"],
+        ...d.rows.map((r) => [r.sku, r.barcode, r.name, r.expected ?? "", r.counted, r.diffFf ?? "", r.ours ?? "нет в базе", r.diffOurs ?? ""]),
+      ] }]));
+    }
+    const l = inventoryList(qs);
+    return sendXlsx(reply, "Инвентаризации ФФ.xlsx", xlsx([{ name: "Инвентаризации", widths: [14, 20, 10, 16, 10, 12, 12, 30], rows: [
+      ["Номер", "Дата", "Источник", "Статус", "Строк", "Факт, шт", "Разница ФФ", "Комментарий"],
+      ...l.map((i) => [i.number, i.date, i.source === "api" ? "API" : "Excel", i.status, i.lines, i.counted, i.diffFf, i.comment]),
+    ] }]));
+  });
   app.get("/api/ff-adjust", async () => db.tx(async (q) => ffAdjustState(q, orgId)));
   app.post("/api/ff-adjust/drafts", async (request) => db.tx(async (q) => createAdjustDrafts(q, orgId, actor(request).id)));
   app.post("/api/ff-adjust/post", async (request) => db.tx(async (q) => postAdjustDrafts(q, orgId, (asObject(request.body ?? {}).ids as string[] | undefined))));

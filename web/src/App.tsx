@@ -16,6 +16,7 @@ import { DashboardPage } from "./dashboard";
 import { MarkingPage } from "./marking";
 import { JournalPage } from "./journal";
 import { FfReconcilePage } from "./ff-reconcile";
+import { FfInventoryPage } from "./ff-inventory";
 import { SupplyPlanPage } from "./supply-plan";
 import { AcceptancePage } from "./acceptance";
 import { SessionContext, type SessionUser } from "./session";
@@ -32,10 +33,10 @@ const catalogLinks: LinkItem[] = [
   ["/employees", "Сотрудники склада"],
 ];
 
-const MGR_ONLY = new Set(["/supply-plan", "/acceptance"]);
+const MGR_ONLY = new Set(["/supply-plan", "/acceptance", "/ff-inventory"]);
 
 const reportLinks: LinkItem[] = [
-  ["/overview", "Где и сколько"], ["/history", "\u0418\u0441\u0442\u043e\u0440\u0438\u044f"], ["/money", "\u0414\u0435\u043d\u044c\u0433\u0438"], ["/marking", "\u0427\u0435\u0441\u0442\u043d\u044b\u0439 \u0437\u043d\u0430\u043a"], ["/ff-reconcile", "\u0421\u0432\u0435\u0440\u043a\u0430 \u0424\u0424"],
+  ["/overview", "Где и сколько"], ["/history", "\u0418\u0441\u0442\u043e\u0440\u0438\u044f"], ["/money", "\u0414\u0435\u043d\u044c\u0433\u0438"], ["/marking", "\u0427\u0435\u0441\u0442\u043d\u044b\u0439 \u0437\u043d\u0430\u043a"], ["/ff-reconcile", "\u0421\u0432\u0435\u0440\u043a\u0430 \u0424\u0424"], ["/ff-inventory", "Инвентаризации ФФ"],
   ["/stock", "Остатки"],
   ["/supply-plan", "Планирование поставок"],
   ["/acceptance", "Приёмка WB"],
@@ -200,6 +201,7 @@ function Shell({ user, onLogout }: { user: SessionUser; onLogout: () => void }) 
             <Route path="/documents" element={<DocumentsRoute user={user} />} />
             <Route path="/tasks" element={gate(user, "/tasks", user.role !== "fulfillment", <TasksPage />)} />
             <Route path="/overview" element={gate(user, "/overview", user.role !== "fulfillment", <OverviewPage />)} />
+            <Route path="/ff-inventory" element={gate(user, "/ff-inventory", user.role === "admin" || user.role === "manager", <FfInventoryPage isAdmin={user.role === "admin"} />)} />
             <Route path="/ff-reconcile" element={gate(user, "/ff-reconcile", user.role !== "fulfillment", <FfReconcilePage />)} />
 <Route path="/marking" element={gate(user, "/marking", user.role !== "fulfillment", <MarkingPage />)} />
 <Route path="/dashboard" element={gate(user, "/dashboard", user.role === "admin", <MoneyPage render={(onLock) => <DashboardPage onLock={onLock} />} />)} />
