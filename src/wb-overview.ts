@@ -90,7 +90,7 @@ export async function overview(q: Queryable, orgId: string) {
     const id = keys.get(w.barcode) || keys.get(w.vendorCode) || keys.get(w.nmId);
     const key = id ?? "wb:" + (w.vendorCode || w.nmId || w.barcode);
     let r = map.get(key);
-    if (!r) { r = blank(null, w.vendorCode, w.vendorCode || w.nmId); r.flags.push("нет РІ номенклатуре"); map.set(key, r); }
+    if (!r) { r = blank(null, w.vendorCode, w.vendorCode || w.nmId); r.flags.push("нет в номенклатуре"); map.set(key, r); }
     if (!r.nmId && w.nmId) r.nmId = w.nmId;
     r.wb = num(r.wb) + w.quantity; r.toClient = num(r.toClient) + w.toClient; r.fromClient = num(r.fromClient) + w.fromClient;
     if (w.quantity) r.byWb.push({ name: w.warehouse, qty: w.quantity });
@@ -105,16 +105,22 @@ export async function overview(q: Queryable, orgId: string) {
   }
   const manual = new Map<string, number>();
   for (const m of manualStock()) { const id = keys.get(m.barcode) || keys.get(m.sku) || keys.get(m.nmId); if (id) manual.set(id, (manual.get(id) ?? 0) + num(m.remainder)); }
+  const fboKept = [...map.values()].some((r) => num(r.fboBook) !== 0);
   const byItem = new Map(Object.values(cards).filter((c) => c.itemId).map((c) => [c.itemId!, c]));
   const rows = [...map.values()].map((r) => {
     const card = (r.itemId ? byItem.get(String(r.itemId)) : undefined) ?? Object.values(cards).find((c) => c.vendorCode && c.vendorCode === r.sku);
     if (card) { r.nmId = card.nmId; r.card = { nmId: card.nmId, photo: card.photo, photoBig: card.photoBig, brand: card.brand, subject: card.subject, title: card.title, vendorCode: card.vendorCode, dimensions: card.dimensions, sizes: card.sizes.map((s) => s.techSize || s.wbSize).filter(Boolean), characteristics: card.characteristics.slice(0, 12) }; if (!r.itemId) r.name = card.title || r.name; }
-    if (snap && r.itemId && num(r.fboBook) !== num(r.wb)) r.flags.push("учёт FBO ≠ WB: " + (num(r.wb) - num(r.fboBook)));
-    r.total = num(r.own) + (ff ? num(r.ffApi) : num(r.fulfillment)) + num(r.transit) + num(r.wb) + num(r.toClient) + num(r.fromClient);
+    // Учёт FBO сравниваем с WB только если склады FBO вообще ведутся в документах — иначе флаг просто повторял бы остаток WB.
+    if (snap && r.itemId && fboKept && num(r.fboBook) !== num(r.wb)) r.flags.push("WB − учёт FBO: " + (num(r.wb) - num(r.fboBook)));
+    // Остаток ФФ: по программе ФФ (если выгрузка есть), иначе по нашим документам.
+    const ffQty = ff ? num(r.ffApi) : num(r.fulfillment);
+    if (ff && r.itemId && num(r.ffApi) !== num(r.fulfillment)) r.flags.push("ФФ: программа ФФ − наш учёт: " + (num(r.ffApi) - num(r.fulfillment)));
+    r.total = num(r.own) + ffQty + num(r.transit) + num(r.wb) + num(r.toClient) + num(r.fromClient);
     const sh = shareFor(shares, r.nmId, r.sku, r.card ? (r.card as Row).vendorCode : "");
     r.ffShare = sh ? sh.ffShare : null;
     const mq = r.itemId ? manual.get(String(r.itemId)) : undefined;
-    if (mq !== undefined) { r.manual = mq; r.manualDiff = num(r.total) - mq; }
+    // Ручной учёт (лист «Остатки») ведётся только по ФФ — сравниваем его с остатком ФФ, а не с «Итого» (там ещё НВРСК и WB).
+    if (mq !== undefined) { r.manual = mq; r.manualDiff = ffQty - mq; if (r.manualDiff) r.flags.push("ФФ − ручной учёт: " + r.manualDiff); }
     return r;
   }).filter((r) => num(r.total) || num(r.fboBook) || r.flags.length);
   rows.sort((a, b) => str(a.name).localeCompare(str(b.name), "ru"));

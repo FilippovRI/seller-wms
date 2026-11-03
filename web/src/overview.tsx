@@ -6,9 +6,20 @@ import { PeriodPicker, periodDays, type Period } from "./period";
 interface Row { nmId?: string; sold?: number; ffShare?: number | null; soldFf?: number | null; soldOwn?: number | null; cover?: number | null; itemId: string | null; sku: string; name: string; own: number; fulfillment: number; transit: number; fboBook: number; ffApi: number; reserved: number; wb: number; toClient: number; fromClient: number; total: number; nvrsk?: number; manual?: number | null; manualDiff?: number | null; flags: string[]; byWarehouse: { name: string; type: string; qty: number }[]; byWb: { name: string; qty: number }[]; card?: { nmId: string; photo: string; photoBig: string; brand: string; subject: string; title: string; vendorCode: string; dimensions: { length?: number; width?: number; height?: number; weight?: number } | null; sizes: string[]; characteristics: { name: string; value: string }[] } }
 interface Limit { category: string; label: string; blockedUntil: string | null; nextAt: string | null; lastStatus: number | null; lastError: string | null }
 
-const cols: [keyof Row, string][] = [
-  ["wb", "На WB"], ["toClient", "Едет к клиенту"], ["fromClient", "Возврат от клиента"], ["ffApi", "\u0424\u0443\u043b\u0444\u0438\u043b\u043c\u0435\u043d\u0442 (API)"], ["fboBook", "FBO по учёту"],
-  ["transit", "В пути"], ["fulfillment", "У фулфилмента"], ["own", "Наши склады"], ["reserved", "Резерв"], ["nvrsk", "\u041d\u0412\u0420\u0421\u041a"], ["total", "Итого"], ["manual", "\u0420\u0443\u0447\u043d\u043e\u0439 \u0443\u0447\u0451\u0442"], ["manualDiff", "\u0418\u0442\u043e\u0433\u043e \u2212 \u0440\u0443\u0447\u043d\u043e\u0439"],
+const cols: [keyof Row, string, string][] = [
+  ["wb", "На WB", "Остаток на складах Wildberries (WB, отчёт «Остатки на складах»). Загружается кнопкой «Обновить остатки WB» и каждое утро."],
+  ["toClient", "Едет к клиенту", "WB: товар в пути к покупателю."],
+  ["fromClient", "Возврат от клиента", "WB: товар в пути от покупателя обратно на склад WB."],
+  ["ffApi", "ФФ — по программе ФФ", "Остаток на складе фулфилмента по выгрузке из программы ФФ (Селиком). Кнопка «Обновить остатки фулфилмента». Именно эта цифра идёт в «Итого»."],
+  ["fulfillment", "ФФ — по нашим документам", "Остаток склада фулфилмента по документам в нашей программе (поступления, перемещения на ФФ, отгрузки с ФФ). Нужен для сверки: должен совпадать с «ФФ — по программе ФФ»."],
+  ["fboBook", "FBO по документам", "Остаток на складах WB по нашим документам. Если документы по FBO не ведутся — всегда 0, не сравнивается."],
+  ["transit", "В пути", "Товар в пути между складами по нашим документам (перемещение отправлено, но не принято)."],
+  ["own", "Наши склады (всего)", "Остаток на наших складах по документам. Включает НВРСК."],
+  ["nvrsk", "из них НВРСК", "Часть «Наших складов», которая лежит на НВРСК. В «Итого» отдельно не прибавляется — уже входит в «Наши склады»."],
+  ["reserved", "Резерв", "Зарезервировано под заказы (FBS) на наших складах. Входит в остаток, не прибавляется."],
+  ["total", "Итого (все места)", "Наши склады + ФФ по программе ФФ (если выгрузки ФФ нет — по нашим документам) + в пути + на WB + едет к клиенту + возврат от клиента."],
+  ["manual", "Ручной учёт ФФ", "Остаток ФФ из ручной таблицы (лист «Остатки»: пришло на ФФ − ушло с ФФ). Только ФФ, без НВРСК."],
+  ["manualDiff", "ФФ − ручной учёт", "«ФФ — по программе ФФ» минус «Ручной учёт ФФ». 0 — совпадает; плюс — в программе ФФ больше, чем в ручной таблице; минус — меньше."],
 ];
 const time = (v: string) => fmtDateTime(v);
 const coverText = (c: number | null | undefined) => c === null || c === undefined ? "—" : c > 999 ? "999+" : String(Math.round(c));
@@ -86,7 +97,7 @@ const sum = (k: keyof Row) => rows.reduce((a, r) => a + (Number(r[k]) || 0), 0);
   return (
     <section>
       <h2>Где и сколько</h2>
-      <p className="lead">Остатки WB: {data?.wbAt ? time(data.wbAt) : "ещё не загружены"}. Строки с расхождениями подсвечены, по клику — разбивка по складам. Продажи — по отчётам WB о реализации{data?.salesTo ? " (данные до " + fmtDate(data.salesTo) + ")" : ""}; «Дней хватит» = текущий итог ÷ средние продажи в день за период.</p>
+      <p className="lead">Остатки WB: {data?.wbAt ? time(data.wbAt) : "ещё не загружены"}. Строки с расхождениями подсвечены, по клику — разбивка по складам. Наведите курсор на заголовок колонки — появится пояснение, откуда цифра. Продажи — по отчётам WB о реализации{data?.salesTo ? " (данные до " + fmtDate(data.salesTo) + ")" : ""}; «Дней хватит» = текущий итог ÷ средние продажи в день за период.</p>
       <PeriodPicker value={p} onChange={setP} />
       {error ? <div className="error">{error}</div> : null}
       {msg ? <div className="error">{msg}</div> : null}
@@ -108,7 +119,7 @@ const sum = (k: keyof Row) => rows.reduce((a, r) => a + (Number(r[k]) || 0), 0);
       ) : null}
       <div style={{ overflowX: "auto" }}>
         <table>
-          <thead><tr><th>Товар</th><th>Артикул</th>{cols.map(([, l]) => <th key={l} style={{ textAlign: "right" }}>{l}</th>)}<th style={{ textAlign: "right" }}>Продано за период</th><th style={{ textAlign: "right" }} title={"\u041e\u0446\u0435\u043d\u043a\u0430 \u043f\u0440\u043e\u043f\u043e\u0440\u0446\u0438\u043e\u043d\u0430\u043b\u044c\u043d\u043e \u043f\u0440\u0438\u0451\u043c\u043a\u0435 WB \u0438\u0437 \u0441\u0432\u043e\u0438\u0445 \u043f\u043e\u0441\u0442\u0430\u0432\u043e\u043a \u0438 \u0438\u0437 \u043f\u043e\u0441\u0442\u0430\u0432\u043e\u043a \u0424\u0424"}>{"\u0418\u0437 \u043d\u0438\u0445 \u0441\u0432\u043e\u0438"}</th><th style={{ textAlign: "right" }}>{"\u0418\u0437 \u043d\u0438\u0445 \u0447\u0435\u0440\u0435\u0437 \u0424\u0424"}</th><th style={{ textAlign: "right" }}>Дней хватит</th><th>Расхождения</th></tr></thead>
+          <thead><tr><th>Товар</th><th>Артикул</th>{cols.map(([, l, t]) => <th key={l} title={t} style={{ textAlign: "right", cursor: "help" }}>{l}</th>)}<th style={{ textAlign: "right" }} title="Продажи минус возвраты по отчётам WB о реализации за выбранный период.">Продано за период</th><th style={{ textAlign: "right" }} title={"\u041e\u0446\u0435\u043d\u043a\u0430 \u043f\u0440\u043e\u043f\u043e\u0440\u0446\u0438\u043e\u043d\u0430\u043b\u044c\u043d\u043e \u043f\u0440\u0438\u0451\u043c\u043a\u0435 WB \u0438\u0437 \u0441\u0432\u043e\u0438\u0445 \u043f\u043e\u0441\u0442\u0430\u0432\u043e\u043a \u0438 \u0438\u0437 \u043f\u043e\u0441\u0442\u0430\u0432\u043e\u043a \u0424\u0424"}>{"\u0418\u0437 \u043d\u0438\u0445 \u0441\u0432\u043e\u0438"}</th><th style={{ textAlign: "right" }}>{"\u0418\u0437 \u043d\u0438\u0445 \u0447\u0435\u0440\u0435\u0437 \u0424\u0424"}</th><th style={{ textAlign: "right" }} title="Итого ÷ средние продажи в день за выбранный период.">Дней хватит</th><th title="Что не сходится по строке: «ФФ: программа ФФ − наш учёт» (ФФ по программе ФФ − ФФ по нашим документам), «ФФ − ручной учёт», «WB − учёт FBO» (только если FBO ведётся в документах), «нет в номенклатуре».">Расхождения</th></tr></thead>
           <tbody>
             {rows.map((r, i) => (
               <Fragment key={i}>
