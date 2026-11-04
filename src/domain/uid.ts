@@ -1,7 +1,7 @@
 // crypto.randomUUID есть только в защищённом контексте (HTTPS или localhost).
 // Кабинет открывают по http://<адрес>/wb2026/ — там randomUUID нет, и открытие документа падало.
 // getRandomValues доступен везде; запасной вариант — Math.random.
-export function uid(c: { randomUUID?: () => string; getRandomValues?: (a: Uint8Array) => Uint8Array } | undefined = globalThis.crypto): string {
+export function uid(c: { randomUUID?: () => string; getRandomValues?: (a: Uint8Array<ArrayBuffer>) => unknown } | undefined = globalThis.crypto): string {
   if (c && typeof c.randomUUID === "function") return c.randomUUID();
   const b = new Uint8Array(16);
   if (c && typeof c.getRandomValues === "function") c.getRandomValues(b);
