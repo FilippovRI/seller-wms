@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { buildApp } from "./app.js";
 import { BASE } from "./base.js";
 import { openDatabase } from "./db.js";
+import { cacheControlFor, isMissingAsset } from "./static-cache.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const webDir = join(here, "../dist/web");
@@ -26,8 +27,10 @@ function fileInside(base: string, requestPath: string) {
   return target;
 }
 
-function send(reply: { type: (value: string) => void; send: (body: unknown) => unknown }, file: string) {
+
+function send(reply: { type: (value: string) => void; header: (k: string, v: string) => unknown; send: (body: unknown) => unknown }, file: string) {
   reply.type(types[extname(file)] ?? "application/octet-stream");
+  reply.header("Cache-Control", cacheControlFor(file));
   return reply.send(createReadStream(file));
 }
 
@@ -46,6 +49,7 @@ app.setNotFoundHandler((request, reply) => {
   const page = url === "/" ? "index.html" : url.slice(1);
   const file = fileInside(webDir, page);
   if (file && existsSync(file) && statSync(file).isFile()) return send(reply, file);
+  if (isMissingAsset(url)) return reply.code(404).header("Cache-Control", "no-store").send({ error: "Файл не найден" });
   const index = join(webDir, "index.html");
   if (existsSync(index)) return send(reply, index);
   return reply.code(404).send({ error: "Сборка кабинета не найдена" });

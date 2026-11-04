@@ -206,6 +206,11 @@ export function DocumentsPage() {
   const requested = params.get("journal") ?? "purchase_order";
   const journal = journals.some(([type]) => type === requested) ? requested : "purchase_order";
   const skipReset = useRef(false);
+  const editorRef = useRef<HTMLDivElement>(null);
+  const [openTick, setOpenTick] = useState(0);
+  useEffect(() => {
+    if (openTick) editorRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [openTick]);
   const docs = useData<{ documents: GoodsDoc[] }>(`/api/documents?type=${journal}`);
   const items = useData<{ items: Item[] }>("/api/items");
   const warehouses = useData<{ warehouses: Warehouse[] }>("/api/warehouses");
@@ -237,7 +242,7 @@ export function DocumentsPage() {
   useEffect(() => {
     if (!openId || !docs.data) return;
     const found = docs.data.documents.find((doc) => doc.id === openId);
-    if (found) setEditing(toEditor(found));
+    if (found) { setEditing(toEditor(found)); setOpenTick((n) => n + 1); }
   }, [openId, docs.data]);
 
   const primaryCompanyId = companies.data?.companies.find((company) => company.isPrimary)?.id ?? companies.data?.companies[0]?.id ?? "";
@@ -411,6 +416,7 @@ export function DocumentsPage() {
             <h2 style={{ marginRight: "auto" }}>{journalTitle[journal]}</h2>
             <button onClick={() => {
               setError("");
+              setOpenTick((n) => n + 1);
               setEditing({
                 id: null,
                 type: journal,
@@ -442,7 +448,7 @@ export function DocumentsPage() {
             <tbody>
               {visibleDocs.map((doc) => (
                 <tr key={doc.id}>
-                  <td><button className="ghost" onClick={() => { setEditing(toEditor(doc)); setError(""); setLinks(null); }}>№ {doc.number}</button></td>
+                  <td><button className="ghost" onClick={() => { setEditing(toEditor(doc)); setError(""); setLinks(null); setOpenTick((n) => n + 1); }}>№ {doc.number}</button></td>
                   <td>{doc.company_name || "—"}</td>
                   <td>{statusLabel[doc.status] ?? doc.status}</td>
                   {journal === "receipt" ? <td>{doc.task?.text ?? "0/2"}</td> : null}
@@ -455,7 +461,7 @@ export function DocumentsPage() {
           </table>
 
           {editing ? (
-            <div className="panel" style={{ marginTop: 14 }}>
+            <div className="panel" ref={editorRef} data-testid="doc-editor" style={{ marginTop: 14, scrollMarginTop: 8 }}>
               <strong>{editing.number ? `№ ${editing.number}` : "Новый документ"} · {statusLabel[editing.status] ?? editing.status}</strong>
               <p>Ответственный: {editing.responsibleLogin || (editing.id ? "не указан" : session?.login)}</p>
               {editing.basisNumber ? <p>Основание: {journalTitle[editing.basisType ?? ""] ?? editing.basisType} № {editing.basisNumber}</p> : null}
