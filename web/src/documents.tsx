@@ -5,6 +5,7 @@ import { matches, SearchField } from "./find";
 import { escapeHtml, printSheet } from "./print";
 import { useSession } from "./session";
 import { fmtDate, fmtDateTime } from "./fmt";
+import { uid } from "../../src/domain/uid";
 
 type Item = { id: string; sku: string; name: string; barcode: string };
 type Warehouse = { id: string; name: string; type: string; quantity_accounting?: boolean };
@@ -134,7 +135,7 @@ const stockHint: Record<string, string> = {
 };
 
 function blankLine(): EditorLine {
-  return { key: crypto.randomUUID(), itemId: "", qty: 1, locationId: "", targetLocationId: "", countedOnHand: 0 };
+  return { key: uid(), itemId: "", qty: 1, locationId: "", targetLocationId: "", countedOnHand: 0 };
 }
 
 function marksOf(payload: GoodsDoc["payload"]): EditorMark[] {
@@ -142,7 +143,7 @@ function marksOf(payload: GoodsDoc["payload"]): EditorMark[] {
   const source = table.length
     ? table
     : (payload.lines ?? []).flatMap((line) => (line.markingCodes ?? []).map((code) => ({ itemId: line.itemId, code })));
-  return source.map((mark) => ({ key: crypto.randomUUID(), itemId: mark.itemId, code: mark.code }));
+  return source.map((mark) => ({ key: uid(), itemId: mark.itemId, code: mark.code }));
 }
 
 function toEditor(doc: GoodsDoc): Editor {
@@ -167,7 +168,7 @@ function toEditor(doc: GoodsDoc): Editor {
     marks: marksOf(payload),
     taskText: doc.type === "receipt" ? (doc.task?.text ?? "0/2") : null,
     lines: (payload.lines ?? []).map((line) => ({
-      key: crypto.randomUUID(),
+      key: uid(),
       itemId: line.itemId,
       qty: Number(line.qty ?? 0),
       locationId: line.locationId ?? "",
@@ -588,7 +589,7 @@ export function DocumentsPage() {
                   ))}
                 </tbody>
               </table>
-              {locked ? null : <button className="ghost" type="button" onClick={() => setEditing({ ...editing, marks: [...editing.marks, { key: crypto.randomUUID(), itemId: editing.lines.find((line) => line.itemId)?.itemId ?? "", code: "" }] })}>Добавить код</button>}
+              {locked ? null : <button className="ghost" type="button" onClick={() => setEditing({ ...editing, marks: [...editing.marks, { key: uid(), itemId: editing.lines.find((line) => line.itemId)?.itemId ?? "", code: "" }] })}>Добавить код</button>}
               <div className="row">
                 {locked ? null : <button className="ghost" type="button" onClick={() => setEditing({ ...editing, lines: [...editing.lines, blankLine()] })}>Добавить строку</button>}
                 <button className="ghost" type="button" onClick={printCurrent}>Печать</button>

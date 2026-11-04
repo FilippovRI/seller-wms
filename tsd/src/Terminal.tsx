@@ -3,6 +3,7 @@ import { FormEvent, useEffect, useState } from "react";
 // API sits one level above the TSD app: BASE/tsd/ -> BASE/api
 const API = import.meta.env.BASE_URL.replace(/tsd\/$/, "").replace(/\/$/, "");
 import { enqueue, markDone, markError, pending, validateScan, type QueuedScan } from "../../src/domain/offline-queue";
+import { uid } from "../../src/domain/uid";
 
 interface TaskLine {
   id: string;
@@ -131,7 +132,7 @@ export function Terminal() {
       return;
     }
     const operation: QueuedScan = {
-      clientOperationId: crypto.randomUUID(),
+      clientOperationId: uid(),
       taskId: task.id,
       lineId: line.id,
       locationBarcode,
