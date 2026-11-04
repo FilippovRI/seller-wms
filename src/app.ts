@@ -13,7 +13,8 @@ import { deleteInventory, importInventoryFile, inventoryDetail, inventoryDraft, 
 import { addClaim, createAdjustDrafts, ffAdjustState, postAdjustDrafts, prefillFromShortages, updateClaim } from "./ff-adjust.js";
 import { saveMap, shipReconcile, startSupplyWarehouses } from "./ship-reconcile.js";
 import { importFfHistory } from "./ff-import.js";
-import { backupState, runBackup, scheduleBackup } from "./backup.js";
+import { join as joinPath } from "node:path";
+import { backupState, runBackup, scheduleBackup, setBackupDumper, verifyBackup } from "./backup.js";
 import { errText, initJobStore, jobFinished, jobRuns, jobStarted, lastJobRuns, log, logError, logInfo, logWarn, readLog, trackJob } from "./logger.js";
 import { importCodes, marking, setStatus } from "./marking.js";
 import { bindFbsCodes, czCheckCodes, czPublic, czSignIn, czAuthKey, fbsCodes, importCodesFile, setCzSettings, unbindFbsCode } from "./cz.js";
@@ -1166,7 +1167,12 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
   app.post("/api/history/ff-incomes", async () => startFfIncomes());
   app.post("/api/ff-import", async (request) => db.tx(async (q) => importFfHistory(q, orgId, actor(request).id)));
   app.get("/api/backup", async () => backupState());
-  app.post("/api/backup", async () => trackJob("backup", async () => { const r = runBackup(); if (r.last.error) throw new HttpError(500, r.last.error); return r; }, "manual", (r) => r.last.name));
+  app.post("/api/backup", async () => { try { await trackJob("backup", async () => { const r = await runBackup(); if (r.last.error) throw new Error(r.last.error); return `${r.last.name}: ${r.last.verify}`; }, "manual"); } catch (e) { throw new HttpError(500, errText(e)); } return backupState(); });
+  app.post("/api/backup/verify", async (request) => {
+    const st = backupState(); const name = String(asObject(request.body ?? {}).name ?? st.list[0] ?? "");
+    if (!st.list.includes(name)) throw new HttpError(404, "Копия не найдена");
+    return trackJob("backup_verify", async () => { const v = await verifyBackup(joinPath(st.dir, name)); if (!v.ok) throw new Error(v.problems.join("; ")); return { name, ...v }; }, "manual", (v) => `${v.name}: ${v.summary}`);
+  });
   app.get("/api/marking", async (request) => db.tx(async (q) => marking(q, orgId, String(((request.query ?? {}) as { itemId?: string }).itemId ?? ""))));
   app.post("/api/marking/import", async (request) => db.tx(async (q) => importCodes(q, orgId, asObject(request.body))));
   app.post("/api/marking/status", async (request) => db.tx(async (q) => setStatus(q, orgId, asObject(request.body))));
@@ -1377,7 +1383,8 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
     return { id, status };
   });
 
-  if (!process.env.VITEST) scheduleBackup();
+  if (db.dump) setBackupDumper(db.dump);
+  if (!process.env.VITEST) { const stop = scheduleBackup(); app.addHook("onClose", async () => stop()); }
   if (!process.env.VITEST) { const t = scheduleFbs(() => runFbs("schedule")); app.addHook("onClose", async () => clearInterval(t)); }
   if (!process.env.VITEST) { const timer = scheduleWbDaily(() => runWbDaily("schedule")); app.addHook("onClose", async () => clearInterval(timer)); }
   return app;

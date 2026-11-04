@@ -5,7 +5,7 @@ import { fmtDateTime } from "./fmt";
 interface Run { id: string; job: string; trigger: string; status: string; startedAt: string; finishedAt?: string | null; durationMs?: number | null; result?: string | null }
 interface Entry { ts: string; level: string; event: string; [k: string]: unknown }
 interface J { runs: Run[]; last: Record<string, Run>; entries: Entry[] }
-const JOBS: Record<string, string> = { fbs: "FBS (сборочные задания)", wb_daily: "Ежедневная загрузка WB", backup: "Резервная копия", celicom_stocks: "Остатки Селиком" };
+const JOBS: Record<string, string> = { fbs: "FBS (сборочные задания)", daily: "Ежедневная загрузка WB", wb_daily: "Ежедневная загрузка WB", rr: "Отчёт реализации WB", backup: "Резервная копия", backup_verify: "Проверка резервной копии", monitor: "Мониторинг", celicom_stocks: "Остатки Селиком" };
 
 export function JournalPage() {
   const [f, setF] = useState({ job: "", status: "", level: "", q: "", days: "1" });

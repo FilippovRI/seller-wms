@@ -18,6 +18,8 @@ export interface Db extends Queryable {
   dialect: "postgres" | "mysql";
   tx<T>(fn: (q: Queryable) => Promise<T>): Promise<T>;
   close(): Promise<void>;
+  /** Согласованный снимок данных (только PGlite). */
+  dump?: () => Promise<Blob>;
 }
 
 export async function migrate(db: Db): Promise<void> {
@@ -179,6 +181,7 @@ export async function openPglite(dataDir?: string): Promise<Db> {
     async close() {
       await client.close();
     },
+    dump: async () => (await client.dumpDataDir("gzip")) as Blob,
   };
 }
 
