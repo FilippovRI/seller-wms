@@ -17,9 +17,10 @@ export const notifyEvents = [
   ...stockEvents,
   ["purchase_order", "Заказ поставщику проведён"],
   ["customer_order", "Заказ клиента проведён"],
+  ["system_alert", "Сбои: загрузка WB, резервные копии, устаревшие данные, БД"],
 ] as const;
 
-const defaultEvents = stockEvents.map(([key]) => key).join(",");
+const defaultEvents = [...stockEvents.map(([key]) => key), "system_alert"].join(",");
 
 const titles: Record<string, string> = {
   purchase_order: "Заказ поставщику",
@@ -414,4 +415,18 @@ export async function notifyOrders(
   );
   const jobs = await deliveries(db, orgId, row, ["Площадка", ...lines].join("\n"));
   if (jobs.length) await Promise.all(jobs);
+}
+
+/** Один раз включает system_alert у уже настроенных организаций (раньше такого события не было). */
+export async function enableSystemAlertsOnce(q: Queryable) {
+  await q.query("UPDATE notification_channels SET events = CASE WHEN events = '' THEN 'system_alert' ELSE CONCAT(events, ',system_alert') END WHERE events NOT LIKE '%system_alert%'");
+}
+
+/** Сообщение о сбое во все включённые каналы (если событие «Сбои» включено). Ошибки доставки не пробрасываются. */
+export async function notifySystem(q: Queryable, orgId: string, text: string) {
+  const row = await readRow(q, orgId);
+  if (!enabledEvents(row.events || defaultEvents).has("system_alert")) return { sent: 0, failed: 0, configured: false, disabled: true };
+  const jobs = await deliveries(q, orgId, row, "⚠️ Склад: " + text);
+  const res = await Promise.allSettled(jobs);
+  return { sent: res.filter((r) => r.status === "fulfilled").length, failed: res.filter((r) => r.status === "rejected").length, configured: jobs.length > 0, disabled: false };
 }

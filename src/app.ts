@@ -4,6 +4,7 @@ import { loginBlockedUntil, loginFailed, loginOk } from "./login-limit.js";
 import { wbLimitsStatus } from "./connectors/wb-limiter.js";
 import { overview, syncWbStocks } from "./wb-overview.js";
 import { syncWbCards } from "./wb-cards.js";
+import { alertDailyFailed, collect, monitorState, runMonitor, scheduleMonitor, STALE_BACKUP_H, STALE_WB_H } from "./monitor.js";
 import { runWithRetry, scheduleWbDaily, startWbDaily, waitJob, wbDailyState } from "./wb-daily.js";
 import { fbsStatus, loadSettings as fbsSettings, saveSettings as saveFbsSettings, scheduleFbs, startFbsJob } from "./fbs-sync.js";
 import { addExpense, deleteExpense, money, setCostPrice } from "./money.js";
@@ -192,7 +193,14 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
     try { await db.query("SELECT 1"); } catch { dbOk = false; }
     const last: Awaited<ReturnType<typeof lastJobRuns>> = dbOk ? await db.tx((q) => lastJobRuns(q)).catch(() => ({})) : {};
     const jobsShort = Object.fromEntries(Object.entries(last).map(([k, v]) => [k, { status: v.status, at: v.finishedAt ?? v.startedAt }]));
-    return { ok: dbOk, version: APP_VERSION, uptimeSec: Math.round((Date.now() - startedAt) / 1000), db: dbOk ? "ok" : "error", jobs: jobsShort };
+    const now = Date.now();
+    const lo = dbOk ? (await collect(db, now, now, startedAt).catch(() => null))?.lastOk ?? {} : {};
+    const age = (t?: number) => (t ? Math.round((now - t) / 360_000) / 10 : null);
+    const checks = {
+      wbLastOkAt: lo.daily ? new Date(lo.daily).toISOString() : null, wbAgeH: age(lo.daily), wbStale: now - (lo.daily ?? startedAt) > STALE_WB_H * 3600_000,
+      backupLastOkAt: lo.backup ? new Date(lo.backup).toISOString() : null, backupAgeH: age(lo.backup), backupStale: now - (lo.backup ?? startedAt) > STALE_BACKUP_H * 3600_000,
+    };
+    return { ok: dbOk, version: APP_VERSION, uptimeSec: Math.round((now - startedAt) / 1000), db: dbOk ? "ok" : "error", jobs: jobsShort, checks, alerts: monitorState().alerts.slice(0, 5).map((a) => ({ key: a.key, at: a.at })) };
   };
   app.get("/api/health", async (_r, reply) => { const h = await health(); if (!h.ok) reply.code(503); return h; });
   app.get("/health", async (_r, reply) => { const h = await health(); if (!h.ok) reply.code(503); return h; });
@@ -1168,6 +1176,8 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
   app.post("/api/ff-import", async (request) => db.tx(async (q) => importFfHistory(q, orgId, actor(request).id)));
   app.get("/api/backup", async () => backupState());
   app.post("/api/backup", async () => { try { await trackJob("backup", async () => { const r = await runBackup(); if (r.last.error) throw new Error(r.last.error); return `${r.last.name}: ${r.last.verify}`; }, "manual"); } catch (e) { throw new HttpError(500, errText(e)); } return backupState(); });
+  app.get("/api/admin/monitor", async () => monitorState());
+  app.post("/api/admin/monitor/run", async (request) => { if (actor(request).role !== "admin") throw new HttpError(403, "Только администратор"); const r = await runMonitor(db, orgId, startedAt); return { alerts: r.alerts }; });
   app.post("/api/backup/verify", async (request) => {
     const st = backupState(); const name = String(asObject(request.body ?? {}).name ?? st.list[0] ?? "");
     if (!st.list.includes(name)) throw new HttpError(404, "Копия не найдена");
@@ -1390,8 +1400,9 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
   const dailyAttempt = async (trigger: string) => { await runWbDaily(trigger); const err = await waitJob("daily"); if (err) throw new Error(err); };
   const dailyWithRetry = () => runWithRetry(dailyAttempt, {
     onRetry: (attempt, error, delayMin) => logWarn("wb_daily_retry", { attempt, error, delayMin }),
-    onFinalFail: (error, attempts) => { logError("wb_daily_failed", { attempts, error }); },
+    onFinalFail: async (error, attempts) => { logError("wb_daily_failed", { attempts, error }); await alertDailyFailed(db, orgId, error, attempts).catch(() => {}); },
   });
+  if (!process.env.VITEST) { const stop = scheduleMonitor(db, orgId, startedAt); app.addHook("onClose", async () => stop()); }
   if (!process.env.VITEST) { const timer = scheduleWbDaily(dailyWithRetry); app.addHook("onClose", async () => clearInterval(timer)); }
   return app;
 }
