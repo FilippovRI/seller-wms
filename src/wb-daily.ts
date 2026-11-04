@@ -85,3 +85,38 @@ export function scheduleWbDaily(run: () => Promise<unknown>, hour = 6) {
   t.unref?.();
   return t;
 }
+
+// ---- Повтор ежедневной загрузки при сбое ----
+const sleepMs = (ms: number) => new Promise<void>((r) => { const t = setTimeout(r, ms); t.unref?.(); });
+
+/** Ждёт окончания фонового задания name (jobs[name]) и возвращает текст ошибки ("" — успех). */
+export async function waitJob(name: string, pollMs = 5000, sleep = sleepMs) {
+  for (;;) {
+    const j = jobs[name];
+    if (!j || !j.running) return j?.error ?? "";
+    await sleep(pollMs);
+  }
+}
+
+/** Паузы перед повторами, минуты: 3 повтора за ~1 ч 45 мин. */
+export const RETRY_DELAYS_MIN = [15, 30, 60];
+
+/**
+ * Запускает attempt(trigger); при ошибке повторяет после пауз delaysMin с trigger retry-1, retry-2, …
+ * Каждая попытка пишется в job_runs самим заданием. onFinalFail — после последней неудачи.
+ */
+export async function runWithRetry(
+  attempt: (trigger: string) => Promise<void>,
+  opts: { delaysMin?: number[]; sleep?: (ms: number) => Promise<void>; onRetry?: (n: number, error: string, delayMin: number) => void; onFinalFail?: (error: string, attempts: number) => void | Promise<void> } = {},
+) {
+  const delays = opts.delaysMin ?? RETRY_DELAYS_MIN;
+  const sleep = opts.sleep ?? sleepMs;
+  let error = "";
+  for (let n = 0; n <= delays.length; n++) {
+    if (n > 0) { opts.onRetry?.(n, error, delays[n - 1]!); await sleep(delays[n - 1]! * 60_000); }
+    try { await attempt(n === 0 ? "schedule" : `retry-${n}`); return { ok: true, attempts: n + 1, error: "" }; }
+    catch (e) { error = e instanceof Error ? e.message : String(e); }
+  }
+  await opts.onFinalFail?.(error, delays.length + 1);
+  return { ok: false, attempts: delays.length + 1, error };
+}

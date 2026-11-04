@@ -4,7 +4,7 @@ import { loginBlockedUntil, loginFailed, loginOk } from "./login-limit.js";
 import { wbLimitsStatus } from "./connectors/wb-limiter.js";
 import { overview, syncWbStocks } from "./wb-overview.js";
 import { syncWbCards } from "./wb-cards.js";
-import { scheduleWbDaily, startWbDaily, wbDailyState } from "./wb-daily.js";
+import { runWithRetry, scheduleWbDaily, startWbDaily, waitJob, wbDailyState } from "./wb-daily.js";
 import { fbsStatus, loadSettings as fbsSettings, saveSettings as saveFbsSettings, scheduleFbs, startFbsJob } from "./fbs-sync.js";
 import { addExpense, deleteExpense, money, setCostPrice } from "./money.js";
 import { dashboard, dashSettings, importCosts, setDashSettings } from "./dashboard.js";
@@ -1386,7 +1386,13 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
   if (db.dump) setBackupDumper(db.dump);
   if (!process.env.VITEST) { const stop = scheduleBackup(); app.addHook("onClose", async () => stop()); }
   if (!process.env.VITEST) { const t = scheduleFbs(() => runFbs("schedule")); app.addHook("onClose", async () => clearInterval(t)); }
-  if (!process.env.VITEST) { const timer = scheduleWbDaily(() => runWbDaily("schedule")); app.addHook("onClose", async () => clearInterval(timer)); }
+  // Плановая загрузка WB с повторами при сбое (15, 30, 60 мин); каждая попытка — отдельная строка job_runs (trigger retry-N).
+  const dailyAttempt = async (trigger: string) => { await runWbDaily(trigger); const err = await waitJob("daily"); if (err) throw new Error(err); };
+  const dailyWithRetry = () => runWithRetry(dailyAttempt, {
+    onRetry: (attempt, error, delayMin) => logWarn("wb_daily_retry", { attempt, error, delayMin }),
+    onFinalFail: (error, attempts) => { logError("wb_daily_failed", { attempts, error }); },
+  });
+  if (!process.env.VITEST) { const timer = scheduleWbDaily(dailyWithRetry); app.addHook("onClose", async () => clearInterval(timer)); }
   return app;
 }
 
