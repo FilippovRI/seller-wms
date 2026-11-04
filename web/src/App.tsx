@@ -15,6 +15,7 @@ import { MoneyPage } from "./money";
 import { DashboardPage } from "./dashboard";
 import { MarkingPage } from "./marking";
 import { JournalPage } from "./journal";
+import { VideosPage } from "./videos";
 import { FfReconcilePage } from "./ff-reconcile";
 import { FfInventoryPage } from "./ff-inventory";
 import { SupplyPlanPage } from "./supply-plan";
@@ -49,6 +50,7 @@ const adminLinks: LinkItem[] = [
   ["/admin/tokens", "Токены кабинетов"],
   ["/admin/notifications", "Уведомления"],
   ["/admin/journal", "Журнал"],
+  ["/admin/videos", "Видеоинструкции"],
   ["/tracker", "Бэклог разработки"],
 ];
 
@@ -216,6 +218,7 @@ function Shell({ user, onLogout }: { user: SessionUser; onLogout: () => void }) 
             <Route path="/admin/users" element={gate(user, "/admin/users", user.role === "admin", <UsersPage />)} />
             <Route path="/admin/tokens" element={gate(user, "/admin/tokens", user.role === "admin", <TokensPage />)} />
             <Route path="/admin/notifications" element={gate(user, "/admin/notifications", user.role === "admin", <NotificationsPage />)} />
+            <Route path="/admin/videos" element={gate(user, "/admin/videos", user.role === "admin", <VideosPage />)} />
             <Route path="/admin/journal" element={gate(user, "/admin/journal", user.role === "admin", <JournalPage />)} />
             <Route path="/tracker" element={gate(user, "/tracker", user.role === "admin", <TrackerPage />)} />
             <Route path="/fulfillment" element={gate(user, "/fulfillment", user.role !== "warehouse", <FulfillmentDesk />)} />

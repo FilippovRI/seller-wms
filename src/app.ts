@@ -4,6 +4,7 @@ import { loginBlockedUntil, loginFailed, loginOk } from "./login-limit.js";
 import { wbLimitsStatus } from "./connectors/wb-limiter.js";
 import { overview, syncWbStocks } from "./wb-overview.js";
 import { syncWbCards } from "./wb-cards.js";
+import { registerVideoRoutes } from "./videos.js";
 import { alertDailyFailed, collect, monitorState, runMonitor, scheduleMonitor, STALE_BACKUP_H, STALE_WB_H } from "./monitor.js";
 import { runWithRetry, scheduleWbDaily, startWbDaily, waitJob, wbDailyState } from "./wb-daily.js";
 import { fbsStatus, loadSettings as fbsSettings, saveSettings as saveFbsSettings, scheduleFbs, startFbsJob } from "./fbs-sync.js";
@@ -1176,6 +1177,7 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
   app.post("/api/ff-import", async (request) => db.tx(async (q) => importFfHistory(q, orgId, actor(request).id)));
   app.get("/api/backup", async () => backupState());
   app.post("/api/backup", async () => { try { await trackJob("backup", async () => { const r = await runBackup(); if (r.last.error) throw new Error(r.last.error); return `${r.last.name}: ${r.last.verify}`; }, "manual"); } catch (e) { throw new HttpError(500, errText(e)); } return backupState(); });
+  registerVideoRoutes(app, (request) => actor(request).role === "admin");
   app.get("/api/admin/monitor", async () => monitorState());
   app.post("/api/admin/monitor/run", async (request) => { if (actor(request).role !== "admin") throw new HttpError(403, "Только администратор"); const r = await runMonitor(db, orgId, startedAt); return { alerts: r.alerts }; });
   app.post("/api/backup/verify", async (request) => {

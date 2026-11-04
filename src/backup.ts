@@ -44,7 +44,7 @@ export async function writeBackup(dest: string, opts: { dump?: Dumper | null; da
     const blob = await dump();
     writeFileSync(join(dest, "db.tar.gz"), Buffer.from(await blob.arrayBuffer()));
   } else if (existsSync(dataDir)) cpSync(dataDir, join(dest, "db"), { recursive: true, filter: (s) => !s.endsWith(".lock") && !s.endsWith("postmaster.pid") });
-  if (json !== dataDir && existsSync(json)) cpSync(json, join(dest, "data"), { recursive: true, filter: (s) => statSync(s).isDirectory() || s.endsWith(".json") });
+  if (json !== dataDir && existsSync(json)) cpSync(json, join(dest, "data"), { recursive: true, filter: (s) => (statSync(s).isDirectory() ? !/[\\/]videos$/.test(s) : s.endsWith(".json")) });
   const files = walk(dest);
   writeFileSync(join(dest, "manifest.json"), JSON.stringify({ createdAt: new Date().toISOString(), files }, null, 1));
   return files;
