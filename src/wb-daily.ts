@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Queryable } from "./db.js";
-import { jobs, start, wb, wbToken } from "./history.js";
+import { jobs, start, syncWbSupplies, wb, wbToken } from "./history.js";
 
 // Ежедневная инкрементальная загрузка WB: заказы, продажи/возвраты (statistics), остатки.
 // Данные в data/wb-orders.json и data/wb-sales.json, курсор — максимальный lastChangeDate.
@@ -48,7 +48,17 @@ function merge<T extends { lastChangeDate: string }>(f: string, prev: Store<T>, 
   return fresh.length;
 }
 
-export async function startWbDaily(q: Queryable, orgId: string, stocks: () => Promise<unknown>, trigger = "manual") {
+/** Остатки (сбой не валит загрузку) и поставки WB (сбой валит загрузку → повтор 15/30/60 мин и алерт). */
+export async function dailyExtras(stocks: () => Promise<unknown>, supplies: (p: (s: string) => void) => Promise<unknown>, p: (s: string) => void) {
+  p("остатки WB");
+  let st = "";
+  try { await stocks(); st = ", остатки обновлены"; } catch (e) { st = ", остатки: " + (e instanceof Error ? e.message : String(e)); }
+  p("поставки WB");
+  try { await supplies(p); } catch (e) { throw new Error("поставки WB: " + (e instanceof Error ? e.message : String(e))); }
+  return st + ", поставки обновлены";
+}
+
+export async function startWbDaily(q: Queryable, orgId: string, stocks: () => Promise<unknown>, trigger = "manual", supplies?: (p: (s: string) => void) => Promise<unknown>) {
   const token = await wbToken(q, orgId);
   return start("daily", async (p) => {
     const o = wbOrders();
@@ -61,9 +71,7 @@ export async function startWbDaily(q: Queryable, orgId: string, stocks: () => Pr
       saleId: str(x.saleID), srid: str(x.srid), date: str(x.date), lastChangeDate: str(x.lastChangeDate), nmId: str(x.nmId), sa: str(x.supplierArticle), barcode: str(x.barcode),
       warehouse: str(x.warehouseName), price: num(x.priceWithDisc), forPay: num(x.forPay), isReturn: str(x.saleID).startsWith("R"),
     })), (x) => x.saleId || x.srid);
-    p("остатки WB");
-    let st = "";
-    try { await stocks(); st = ", остатки обновлены"; } catch (e) { st = ", остатки: " + (e instanceof Error ? e.message : String(e)); }
+    const st = await dailyExtras(stocks, supplies ?? ((pp) => syncWbSupplies(token, pp)), p);
     const now = new Date();
     save(F.state, { lastRunDay: mskDay(now), lastRunAt: now.toISOString() });
     return `Готово: заказов +${on}, продаж/возвратов +${sn}${st}`;

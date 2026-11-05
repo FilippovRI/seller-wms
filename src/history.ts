@@ -104,7 +104,12 @@ export function startFfShipments() {
 
 export async function startWbSupplies(q: Queryable, orgId: string) {
   const t = await wbToken(q, orgId);
-  return start("sup", async (p) => {
+  return start("sup", (p) => syncWbSupplies(t, p));
+}
+
+/** Загрузка списка поставок WB с составом в data/wb-supplies.json (ручная кнопка и ежедневная загрузка). */
+export async function syncWbSupplies(t: string, p: (s: string) => void = () => {}) {
+  {
     const list: Row[] = [];
     for (let offset = 0; offset < 50_000; offset += 1000) {
       p(`список поставок: ${list.length}`);
@@ -134,7 +139,7 @@ export async function startWbSupplies(q: Queryable, orgId: string) {
     }
     save(F.sup, { at: new Date().toISOString(), rows });
     return `готово: ${rows.length} поставок`;
-  });
+  }
 }
 
 /** recent=true: догрузка только двух последних месяцев, строки объединяются с уже загруженными по rrId. */
