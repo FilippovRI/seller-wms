@@ -51,7 +51,7 @@ export function FfReconcilePage() {
         <thead><tr><th>Дата</th><th>Отгрузка ФФ</th><th>Поставка WB</th><th>Склад WB</th><th>Отгружено ФФ</th><th>Принято WB</th><th>Расхождение</th><th>Детали</th></tr></thead>
         <tbody>{sup.map((s) => (
           <tr key={s.ffId}>
-            <td>{fmtDate(s.date)}</td><td>{s.ffId}</td><td>{s.wbSupplyId}{s.found ? "" : " (не найдена в WB)"}</td><td>{s.wbWarehouse}</td><td>{n(s.ffQty)}</td><td>{n(s.wbQty)}</td><td>{d(s.diff)}</td>
+            <td>{fmtDate(s.date)}</td><td>{s.ffId}</td><td>{s.wbSupplyId}{s.found ? "" : " (не найдена в WB)"}</td><td>{s.wbWarehouse || "—"}</td><td>{n(s.ffQty)}</td><td>{n(s.wbQty)}</td><td>{d(s.diff)}</td>
             <td>{s.lines.map((l) => <div key={l.barcode}>{l.sku}: ФФ {n(l.ff)} / WB {n(l.wb)}</div>)}</td>
           </tr>))}</tbody>
       </table>

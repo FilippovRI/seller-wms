@@ -325,3 +325,4 @@ th { font-size: 12px; color: #5c6773; font-weight: 650; }
   .dash-tile { padding: 7px; }
   .dash-bar input[type="date"] { max-width: 140px; }
 }
+.metric .data-date { display: block; color: #8a94a0; font-size: 11px; margin-top: 2px; }

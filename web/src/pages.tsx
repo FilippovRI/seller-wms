@@ -5,7 +5,7 @@ import { journals } from "./documents";
 import { matches, SearchField } from "./find";
 import { printLabels, type LabelFormat } from "./print";
 import { useSession } from "./session";
-import { fmtDateTime } from "./fmt";
+import { fmtDate, fmtDateTime } from "./fmt";
 
 type SupplierProduct = { id: string; supplier_id: string; supplier_name: string; sku: string; name: string; barcode: string };
 type MarketplaceProduct = { id: string; platform: string; article: string; title: string; description: string; barcode: string };
@@ -75,6 +75,7 @@ export function HomePage() {
   const tracker = useData<{ items: Array<{ id: string; title: string; kind: "backlog" | "bug"; status: "open" | "in_progress" | "done" }> }>(admin ? "/api/tracker" : null);
   const orders = useData<{ orders: Array<{ id: string; platform: string; external_id: string; status: string }> }>(admin ? "/api/marketplace/orders" : null);
   const supplies = useData<{ supplies: Array<{ id: string; platform: string; status: string }> }>(admin ? "/api/fbo-supplies" : null);
+  const wbStock = useData<{ fbo: number; fboAt: string | null; transit: number; transitSupplies: number; suppliesAt: string | null }>(fulfillment ? null : "/api/home/wb-stock");
 
   const rows = balances.data?.rows ?? [];
   const sum = (type: string) => rows.filter((row) => row.warehouseType === type).reduce((total, row) => total + row.onHand, 0);
@@ -84,7 +85,7 @@ export function HomePage() {
   const liveOrders = orders.data?.orders.filter((order) => order.status === "reserved") ?? [];
   const liveSupplies = supplies.data?.supplies.filter((supply) => supply.status !== "received") ?? [];
   const backlog = tracker.data?.items.filter((item) => item.status !== "done") ?? [];
-  const error = balances.error || documents.error || tasks.error || tracker.error || orders.error || supplies.error;
+  const error = balances.error || wbStock.error || documents.error || tasks.error || tracker.error || orders.error || supplies.error;
 
   return (
     <section>
@@ -93,9 +94,9 @@ export function HomePage() {
       <ErrorNote text={error} />
       <div className="grid">
         {fulfillment ? <div className="metric"><b>{sum("fulfillment")}</b><span>На вашем складе</span></div> : <div className="metric"><b>{fbs}</b><span>Доступно к FBS</span></div>}
-        {fulfillment ? null : <div className="metric"><b>{sum("transit")}</b><span>В пути</span></div>}
+        {fulfillment ? null : <div className="metric" title="Поставки WB в пути (статусы «Запланировано», «Отгрузка разрешена», «Идёт приёмка»): отгружено минус принято. Плюс перемещения между нашими складами."><b>{(wbStock.data?.transit ?? 0) + sum("transit")}</b><span>В пути</span><small className="data-date">{wbStock.data ? `поставки WB на ${wbStock.data.suppliesAt ? fmtDate(wbStock.data.suppliesAt) : "—"}` : ""}</small></div>}
         {fulfillment ? null : <div className="metric"><b>{sum("fulfillment")}</b><span>На фулфилменте</span></div>}
-        {fulfillment ? null : <div className="metric"><b>{sum("marketplace_fbo")}</b><span>На FBO</span></div>}
+        {fulfillment ? null : <div className="metric" title="Остаток на складах WB — как в «Остатках по местам» (колонка «На WB»)."><b>{wbStock.data?.fbo ?? 0}</b><span>ФБО (склады WB)</span><small className="data-date">{wbStock.data ? `данные WB на ${wbStock.data.fboAt ? fmtDate(wbStock.data.fboAt) : "—"}` : ""}</small></div>}
         {fulfillment ? null : <div className="metric"><b>{openTasks.length}</b><span>Задания склада</span></div>}
         <div className="metric"><b>{liveDocs.length}</b><span>Документы в работе</span></div>
       </div>

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Queryable } from "./db.js";
 import { HttpError } from "./http.js";
 import { wbRequest } from "./connectors/wb-limiter.js";
+import { cleanWarehouseName, wbSupplyStatusName } from "./wb-status.js";
 import { errText, jobFinished, jobStarted, logHttp } from "./logger.js";
 
 // История: отгрузки фулфилмента (Celicom), поставки WB, отчёты WB о реализации.
@@ -94,7 +95,7 @@ export function startFfShipments() {
       }
       const list = [...items.values()];
       return { id: num(s.shipment_fbo_id), date: str(s.date_time), shipped: str(s.shipped_datetime), dispatchDate: str(s.dispatch_date), status: str(s.status), target: str(s.shipped_target),
-        wbSupplyId: str(info.shipmentid), wbWarehouse: str(o?.warehouse), comment: str(o?.comment), boxes, qty: list.reduce((a, b) => a + b.count, 0), items: list };
+        wbSupplyId: str(info.shipmentid), wbWarehouse: cleanWarehouseName(o?.warehouse), comment: str(o?.comment), boxes, qty: list.reduce((a, b) => a + b.count, 0), items: list };
     });
     save(F.ff, { at: new Date().toISOString(), rows });
     return `готово: ${rows.length} отгрузок`;
@@ -192,7 +193,7 @@ export function history() {
   const ffIds = new Set(ff.rows.map((x) => str(x.wbSupplyId)).filter(Boolean));
   const supplies = sup.rows.map((s): Row => {
     const g = (s.goods as Row[]) ?? [];
-    return { ...s, goods: undefined, qty: g.reduce((a, b) => a + num(b.quantity), 0), accepted: g.reduce((a, b) => a + num(b.accepted), 0), source: ffIds.has(str(s.supplyId)) ? "ff" : "own" };
+    return { ...s, warehouse: cleanWarehouseName(s.warehouse), statusName: wbSupplyStatusName(s.status), goods: undefined, qty: g.reduce((a, b) => a + num(b.quantity), 0), accepted: g.reduce((a, b) => a + num(b.accepted), 0), source: ffIds.has(str(s.supplyId)) ? "ff" : "own" };
   }).sort((a, b) => str(b.createDate).localeCompare(str(a.createDate)));
   const reports = new Map<number, Row & { from: string; to: string }>();
   for (const x of rr.rows) {
@@ -207,5 +208,5 @@ export function history() {
   }
   const weeks = [...reports.values()].map((r) => ({ ...r, total: num(r.pay) - num(r.delivery) - num(r.storage) - num(r.penalty) - num(r.deduction) - num(r.acceptance) }))
     .sort((a, b) => b.from.localeCompare(a.from));
-  return { jobs, ff: { at: ff.at, rows: ff.rows.map((x) => ({ ...x, items: undefined })) }, supplies: { at: sup.at, rows: supplies }, weeks: { at: rr.at, rows: weeks } };
+  return { jobs, ff: { at: ff.at, rows: ff.rows.map((x) => ({ ...x, wbWarehouse: cleanWarehouseName(x.wbWarehouse), items: undefined })) }, supplies: { at: sup.at, rows: supplies }, weeks: { at: rr.at, rows: weeks } };
 }

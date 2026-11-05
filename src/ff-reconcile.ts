@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cleanWarehouseName, wbSupplyStatusName } from "./wb-status.js";
 import { join } from "node:path";
 import type { Queryable } from "./db.js";
 import { HttpError } from "./http.js";
@@ -117,7 +118,7 @@ export async function ffReconcile(q: Queryable, orgId: string) {
     for (const l of lines.values()) { const r = get(key(l.barcode)); r.ffShipped += l.ff; r.wbAccepted += l.wb; }
     const ffQty = s.items.reduce((a, b) => a + num(b.count), 0);
     const wbQty = (w?.goods ?? []).reduce((a, g) => a + num(g.accepted ?? g.quantity), 0);
-    return { ffId: s.id, date: s.date, wbSupplyId: s.wbSupplyId, wbWarehouse: s.wbWarehouse, ffStatus: s.status, found: !!w, wbStatus: str(w?.status), ffQty, wbQty, diff: wbQty - ffQty,
+    return { ffId: s.id, date: s.date, wbSupplyId: s.wbSupplyId, wbWarehouse: cleanWarehouseName(s.wbWarehouse), ffStatus: s.status, found: !!w, wbStatus: wbSupplyStatusName(w?.status), ffQty, wbQty, diff: wbQty - ffQty,
       lines: [...lines.values()].filter((l) => l.ff !== l.wb).map((l) => ({ ...l, sku: items.rows.find((i) => i.id === keys.get(l.barcode))?.sku ?? l.barcode })) };
   });
   const rows = [...row.values()].map((r) => ({ ...r, diffAccept: r.ffAccepted - Math.max(r.sentDocs, r.sentManual), diffWb: r.wbAccepted - r.ffShipped,

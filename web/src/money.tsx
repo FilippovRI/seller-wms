@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { api, useData } from "./api";
 import { daysAgo, fmtDate, isoDay } from "./fmt";
+import { withExpense, type ExpenseRow } from "./money-state";
 
 type Cat = "fulfillment" | "logistics" | "purchase" | "other";
 interface Item { itemId: string | null; nmId: string; sku: string; name: string; sold: number; returned: number; revenue: number; pay: number; fees: number; logistics: number; storage: number; other: number; costPrice: number | null; cost: number; profit: number; ffShare: number | null; soldOwn: number | null; soldFf: number | null; revenueOwn: number | null; revenueFf: number | null }
@@ -51,7 +52,7 @@ function MoneyData({ onLock }: { onLock: () => void }) {
           ) : null}
           {tab === "expenses" ? (
             <>
-              <form onSubmit={(x) => { x.preventDefault(); void act(async () => { await api("/api/money/expenses", { method: "POST", body: JSON.stringify({ ...e, amount: Number(e.amount.replace(",", ".")) }) }); setE({ ...e, amount: "", comment: "" }); }); }} style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "8px 0" }}>
+              <form onSubmit={(x) => { x.preventDefault(); void act(async () => { const created = await api<ExpenseRow>("/api/money/expenses", { method: "POST", body: JSON.stringify({ ...e, amount: Number(e.amount.replace(",", ".")) }) }); setM((prev) => withExpense(prev, created, from, to)); setE({ ...e, amount: "", comment: "" }); }); }} style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "8px 0" }}>
                 <input type="date" value={e.date} onChange={(x) => setE({ ...e, date: x.target.value })} />
                 <select value={e.category} onChange={(x) => setE({ ...e, category: x.target.value as Cat })}>{(Object.keys(m.categories) as Cat[]).map((c) => <option key={c} value={c}>{m.categories[c]}</option>)}</select>
                 <input placeholder="Сумма, ₽" value={e.amount} onChange={(x) => setE({ ...e, amount: x.target.value })} style={{ width: 110 }} />

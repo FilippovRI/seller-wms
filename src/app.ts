@@ -2,7 +2,10 @@ import { randomUUID } from "node:crypto";
 import { BASE, stripBase } from "./base.js";
 import { loginBlockedUntil, loginFailed, loginOk } from "./login-limit.js";
 import { wbLimitsStatus } from "./connectors/wb-limiter.js";
-import { overview, syncWbStocks } from "./wb-overview.js";
+import { overview, syncWbStocks, wbSnapshot } from "./wb-overview.js";
+import { homeWbStock } from "./wb-status.js";
+import { existsSync as fsExists, readFileSync as fsRead } from "node:fs";
+import { join as pathJoin } from "node:path";
 import { syncWbCards } from "./wb-cards.js";
 import { registerVideoRoutes } from "./videos.js";
 import { alertDailyFailed, collect, monitorState, runMonitor, scheduleMonitor, STALE_BACKUP_H, STALE_WB_H } from "./monitor.js";
@@ -178,6 +181,11 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
   app.post("/api/money-lock/lock", async (request) => lockMoney(sessTok(request)));
 
   initJobStore(db.tx.bind(db));
+  // Ответы API не кэшируются (браузер/прокси не должны отдавать старый список после изменения).
+  app.addHook("onSend", async (request, reply, payload) => {
+    if (request.url.startsWith("/api/") && !reply.hasHeader("Cache-Control")) reply.header("Cache-Control", "no-store");
+    return payload;
+  });
   app.addHook("onResponse", async (request, reply) => {
     const path = request.url.split("?")[0] ?? "";
     if (!path.startsWith("/api") || path === "/api/login") return;
@@ -1228,6 +1236,13 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
   app.post("/api/ff/stocks/sync", async () => trackJob("celicom_stocks", () => syncFfStocks(), "manual"));
   app.post("/api/wb/cards/sync", async () => db.tx(async (q) => syncWbCards(q, orgId)));
   app.get("/api/overview", async () => db.tx(async (q) => overview(q, orgId)));
+  // Плитки «ФБО» и «В пути» на главной: те же данные WB, что в «Остатках по местам» и «Поставках WB».
+  app.get("/api/home/wb-stock", async () => {
+    const f = pathJoin(process.cwd(), "data", "wb-supplies.json");
+    let sup = null;
+    try { sup = fsExists(f) ? JSON.parse(fsRead(f, "utf8")) : null; } catch { sup = null; }
+    return homeWbStock(wbSnapshot(), sup);
+  });
 
   const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
   const sendXlsx = (reply: FastifyReply, name: string, data: Buffer) => reply.header("content-type", XLSX)

@@ -71,13 +71,13 @@ export function HistoryPage() {
       <button onClick={() => run("/api/history/wb-supplies")}>Загрузить поставки WB</button> <small>{job("sup")}</small>
       <Table head={["Создана", "Поставка", "Склад WB", "Статус", "Источник", "Шт", "Принято", "Принята"]}
         total={["Итого", sup.length + " шт.", "", "", "", tot(sup, "qty"), tot(sup, "accepted"), ""]}
-        rows={sup.map((r) => [d(r.createDate), String(r.supplyId || r.preorderId), String(r.warehouse), String(r.status), r.source === "ff" ? "Фулфилмент" : "Наш склад", Number(r.qty), Number(r.accepted), d(r.factDate)])} />
+        rows={sup.map((r) => [d(r.createDate), String(r.supplyId || r.preorderId), String(r.warehouse || "—"), String(r.statusName ?? r.status), r.source === "ff" ? "Фулфилмент" : "Наш склад", Number(r.qty), Number(r.accepted), d(r.factDate)])} />
 
       <h2>Отгрузки фулфилмента</h2>
       <button onClick={() => run("/api/history/ff-shipments")}>Загрузить отгрузки фулфилмента</button> <small>{job("ff")}</small>
       <Table head={["Дата", "Отгружена", "Склад WB", "Поставка WB", "Статус", "Коробов", "Шт"]}
         total={["Итого", ff.length + " шт.", "", "", "", tot(ff, "boxes"), tot(ff, "qty")]}
-        rows={ff.map((r) => [d(r.date), d(r.shipped), String(r.wbWarehouse), String(r.wbSupplyId), String(r.status), Number(r.boxes), Number(r.qty)])} />
+        rows={ff.map((r) => [d(r.date), d(r.shipped), String(r.wbWarehouse || "—"), String(r.wbSupplyId), String(r.status), Number(r.boxes), Number(r.qty)])} />
 
       <h2>Отчёты о реализации</h2>
       <button onClick={() => run("/api/history/wb-daily")}>Заказы, продажи и остатки WB (ежедневно 06:00 МСК)</button> <small>{job("daily")}</small><br />

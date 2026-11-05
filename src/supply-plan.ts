@@ -1,3 +1,4 @@
+import { WB_SUPPLY_IN_TRANSIT } from "./wb-status.js";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -15,7 +16,7 @@ export type PlanRow = { nmId: string; sku: string; name: string; warehouse: stri
   cover: number | null; need: number; fromFf: number; fromOwn: number; deficit: number; oosDays: number };
 
 /** Статусы поставок WB 2–4 (запланировано, отгрузка разрешена, идёт приёмка) — товар в пути. */
-const IN_TRANSIT = new Set(["2", "3", "4"]);
+const IN_TRANSIT = WB_SUPPLY_IN_TRANSIT;
 const POOLED = /^склад wb( рф)?$/i;
 const norm = (s: string) => s.toLowerCase().replace(/ё/g, "е").replace(/^(сц|скс|склад)\s+/i, "").trim();
 
