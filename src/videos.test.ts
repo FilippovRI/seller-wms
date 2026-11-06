@@ -14,7 +14,7 @@ process.env.VIDEO_DIR = join(tmp, "videos");
 process.env.LOG_DIR = join(tmp, "logs");
 mkdirSync(process.env.VIDEO_DIR, { recursive: true });
 const bytes = Buffer.from(Array.from({ length: 1000 }, (_, i) => i % 256));
-writeFileSync(join(process.env.VIDEO_DIR, "01-login.mp4"), bytes);
+writeFileSync(join(process.env.VIDEO_DIR, "01-accounting.mp4"), bytes);
 
 let db: Db; let app: FastifyInstance;
 const cookies: Record<string, string> = {};
@@ -37,35 +37,35 @@ const get = (who: string, url: string, headers: Record<string, string> = {}) =>
   app.inject({ method: "GET", url, headers: { ...(who ? { cookie: cookies[who]! } : {}), ...headers } });
 
 describe("видеоинструкции", () => {
-  it("каталог: 25 роликов по порядку, без токенов и бэклога", () => {
-    expect(catalog).toHaveLength(25);
-    expect(catalog[0]!.file).toBe("01-login.mp4"); expect(catalog[24]!.file).toBe("25-fulfillment.mp4");
+  it("каталог: 11 глав по порядку", () => {
+    expect(catalog).toHaveLength(11);
+    expect(catalog[0]!.file).toBe("01-accounting.mp4"); expect(catalog[10]!.file).toBe("11-admin.mp4");
     expect(catalog.some((v) => /tokens|tracker/.test(v.file))).toBe(false);
   });
   it("администратор: список и Range → 206 video/mp4", async () => {
     const l = await get("admin", "/api/admin/videos");
     expect(l.statusCode).toBe(200);
-    const v = l.json().videos; expect(v).toHaveLength(25); expect(v[0]).toMatchObject({ available: true, size: 1000 }); expect(v[1].available).toBe(false);
-    const r = await get("admin", "/api/admin/videos/01-login.mp4", { range: "bytes=10-19" });
+    const v = l.json().videos; expect(v).toHaveLength(11); expect(v[0]).toMatchObject({ available: true, size: 1000 }); expect(v[1].available).toBe(false);
+    const r = await get("admin", "/api/admin/videos/01-accounting.mp4", { range: "bytes=10-19" });
     expect(r.statusCode).toBe(206);
     expect(r.headers["content-type"]).toBe("video/mp4");
     expect(r.headers["content-range"]).toBe("bytes 10-19/1000");
     expect(r.rawPayload.equals(bytes.subarray(10, 20))).toBe(true);
-    const full = await get("admin", "/api/admin/videos/01-login.mp4");
+    const full = await get("admin", "/api/admin/videos/01-accounting.mp4");
     expect(full.statusCode).toBe(200); expect(full.headers["accept-ranges"]).toBe("bytes"); expect(full.rawPayload.length).toBe(1000);
-    expect((await get("admin", "/api/admin/videos/01-login.mp4", { range: "bytes=5000-" })).statusCode).toBe(416);
+    expect((await get("admin", "/api/admin/videos/01-accounting.mp4", { range: "bytes=5000-" })).statusCode).toBe(416);
     expect((await get("admin", "/api/admin/videos/..%2F..%2Fsecret.mp4")).statusCode).toBe(404);
-    expect((await get("admin", "/api/admin/videos/02-home.mp4")).statusCode).toBe(404);
+    expect((await get("admin", "/api/admin/videos/02-purchase-order.mp4")).statusCode).toBe(404);
   });
   it("менеджер и кладовщик получают 403, без входа — 401", async () => {
     for (const who of ["manager", "warehouse"]) {
       expect((await get(who, "/api/admin/videos")).statusCode).toBe(403);
-      expect((await get(who, "/api/admin/videos/01-login.mp4", { range: "bytes=0-1" })).statusCode).toBe(403);
+      expect((await get(who, "/api/admin/videos/01-accounting.mp4", { range: "bytes=0-1" })).statusCode).toBe(403);
     }
-    expect((await get("", "/api/admin/videos/01-login.mp4")).statusCode).toBe(401);
+    expect((await get("", "/api/admin/videos/01-accounting.mp4")).statusCode).toBe(401);
     for (const role of ["manager", "warehouse", "fulfillment"] as Role[]) {
       const u = { id: "u", organizationId: "o", login: role, role, warehouseId: null, guideCompleted: true, menus: null } as unknown as SessionUser;
-      expect(deny(u, "GET", "/api/admin/videos/01-login.mp4")).not.toBeNull();
+      expect(deny(u, "GET", "/api/admin/videos/01-accounting.mp4")).not.toBeNull();
     }
   });
   it("parseRange", () => {
@@ -77,7 +77,7 @@ describe("видеоинструкции", () => {
   });
   it("видео не попадают в резервную копию", async () => {
     const jsonDir = join(tmp, "data"); mkdirSync(join(jsonDir, "videos"), { recursive: true });
-    writeFileSync(join(jsonDir, "a.json"), "{}"); writeFileSync(join(jsonDir, "videos", "01-login.mp4"), bytes);
+    writeFileSync(join(jsonDir, "a.json"), "{}"); writeFileSync(join(jsonDir, "videos", "01-accounting.mp4"), bytes);
     const dbDir = join(tmp, "db"); mkdirSync(dbDir); writeFileSync(join(dbDir, "x"), "1");
     const dest = join(tmp, "bk");
     await writeBackup(dest, { dump: null, dataDir: dbDir, jsonDir });

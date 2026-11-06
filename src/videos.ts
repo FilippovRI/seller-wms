@@ -47,31 +47,17 @@ export function registerVideoRoutes(app: FastifyInstance, isAdmin: (request: unk
   });
 }
 
-// Порядок и названия — из сценариев видеоинструкций (без «Токенов» и «Бэклога»).
+// Порядок и названия — 11 глав видеокурса (по порядку прохождения).
 export const catalog: { file: string; title: string }[] = [
-  { file: "01-login.mp4", title: "Вход и общий интерфейс" },
-  { file: "02-home.mp4", title: "Главная" },
-  { file: "03-companies.mp4", title: "Организации" },
-  { file: "04-items.mp4", title: "Номенклатура" },
-  { file: "05-warehouses.mp4", title: "Склады и ячейки" },
-  { file: "06-partners.mp4", title: "Поставщики и клиенты" },
-  { file: "07-employees.mp4", title: "Сотрудники склада" },
-  { file: "08-documents.mp4", title: "Документы" },
-  { file: "09-tasks.mp4", title: "Задания склада" },
-  { file: "10-dashboard.mp4", title: "Дашборд" },
-  { file: "11-money.mp4", title: "Деньги" },
-  { file: "12-overview.mp4", title: "Где и сколько" },
-  { file: "13-history.mp4", title: "История" },
-  { file: "14-marking.mp4", title: "Честный знак" },
-  { file: "15-ff-reconcile.mp4", title: "Сверка ФФ" },
-  { file: "16-ff-inventory.mp4", title: "Инвентаризации ФФ" },
-  { file: "17-stock.mp4", title: "Остатки" },
-  { file: "18-supply-plan.mp4", title: "Планирование поставок" },
-  { file: "19-acceptance.mp4", title: "Приёмка WB" },
-  { file: "20-statements.mp4", title: "Ведомости по поставщикам и отгрузкам" },
-  { file: "21-market.mp4", title: "Маркетплейсы" },
-  { file: "22-users.mp4", title: "Пользователи и роли" },
-  { file: "23-notifications.mp4", title: "Уведомления" },
-  { file: "24-journal.mp4", title: "Журнал" },
-  { file: "25-fulfillment.mp4", title: "Фулфилмент" },
+  { file: "01-accounting.mp4", title: "Учёт с нуля: организация, поставщик, склад, товары, поступление" },
+  { file: "02-purchase-order.mp4", title: "Заказ поставщику и поступление" },
+  { file: "03-tasks-putaway.mp4", title: "Задания склада и размещение" },
+  { file: "04-transfer.mp4", title: "Перемещение на фулфилмент" },
+  { file: "05-fbo-supply.mp4", title: "Поставка FBO на Вайлдберриз" },
+  { file: "06-sale-return.mp4", title: "Заказ клиента, реализация и возврат" },
+  { file: "07-return-inventory.mp4", title: "Возврат поставщику и инвентаризация" },
+  { file: "08-marking.mp4", title: "Честный знак" },
+  { file: "09-reports.mp4", title: "Отчёты и ведомости" },
+  { file: "10-money.mp4", title: "Деньги и дашборд" },
+  { file: "11-admin.mp4", title: "Администрирование" },
 ];
