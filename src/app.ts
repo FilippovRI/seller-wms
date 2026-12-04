@@ -23,7 +23,7 @@ import { backupState, runBackup, scheduleBackup, setBackupDumper, verifyBackup }
 import { errText, initJobStore, jobFinished, jobRuns, jobStarted, lastJobRuns, log, logError, logInfo, logWarn, readLog, trackJob } from "./logger.js";
 import { importCodes, marking, setStatus } from "./marking.js";
 import { bindFbsCodes, czCheckCodes, czPublic, czSignIn, czAuthKey, fbsCodes, importCodesFile, setCzSettings, unbindFbsCode } from "./cz.js";
-import { history, startFfShipments, startWbSupplies, startWbRealization } from "./history.js";
+import { history, jobs, startFfShipments, startWbSupplies, startWbRealization } from "./history.js";
 import { ffConfig, setFfConfig, syncFfStocks } from "./ff-celicom.js";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
@@ -1241,7 +1241,13 @@ export async function buildApp(db: Db): Promise<FastifyInstance> {
     const f = pathJoin(process.cwd(), "data", "wb-supplies.json");
     let sup = null;
     try { sup = fsExists(f) ? JSON.parse(fsRead(f, "utf8")) : null; } catch { sup = null; }
-    return homeWbStock(wbSnapshot(), sup);
+    const daily = jobs.daily;
+    return {
+      ...homeWbStock(wbSnapshot(), sup),
+      refreshing: Boolean(daily?.running),
+      progress: daily?.running ? daily.progress : "",
+      refreshError: !daily?.running && daily?.error ? daily.error : "",
+    };
   });
 
   const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";

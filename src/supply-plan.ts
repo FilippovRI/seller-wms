@@ -1,4 +1,4 @@
-import { WB_SUPPLY_IN_TRANSIT } from "./wb-status.js";
+import { WB_SUPPLY_IN_TRANSIT, isExcludedWbSupply } from "./wb-status.js";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -10,7 +10,7 @@ function readJson<T>(f: string, d: T): T { try { return existsSync(f) ? JSON.par
 
 export type PlanSale = { date: string; nmId: string; warehouse: string; isReturn: boolean };
 export type PlanStock = { nmId: string; warehouse: string; quantity: number };
-export type PlanSupply = { status: string | number; factDate?: string; warehouse: string; goods: { nmId: string | number; quantity: number; accepted?: number | null }[] };
+export type PlanSupply = { supplyId?: unknown; preorderId?: unknown; status: string | number; factDate?: string; warehouse: string; goods: { nmId: string | number; quantity: number; accepted?: number | null }[] };
 export type PlanItem = { nmId: string; sku: string; name: string; own: number; ff: number; itemId?: string | null };
 export type PlanRow = { nmId: string; sku: string; name: string; warehouse: string; sold: number; perDay: number; wbStock: number; stockEstimated: boolean; transit: number;
   cover: number | null; need: number; fromFf: number; fromOwn: number; deficit: number; oosDays: number };
@@ -71,7 +71,7 @@ export function supplyPlan(i: { sales: PlanSale[]; stocks: PlanStock[]; supplies
   const realWh = i.stocks.filter((s) => s.warehouse && !/^склад wb$/i.test(s.warehouse.trim()));
   if (realWh.length) for (const s of realWh) { const c = cell(str(s.nmId), s.warehouse); c.stock += num(s.quantity); c.hasStock = true; }
   for (const s of i.supplies) {
-    if (!IN_TRANSIT.has(str(s.status)) || !s.warehouse) continue;
+    if (isExcludedWbSupply(s) || !IN_TRANSIT.has(str(s.status)) || !s.warehouse) continue;
     for (const g of s.goods ?? []) if (g.nmId) cell(str(g.nmId), s.warehouse).transit += num(g.quantity) - num(g.accepted);
   }
   if (!realWh.length) {
@@ -153,7 +153,7 @@ export function orderPlan(i: { sales: PlanSale[]; stocks: PlanStock[]; supplies:
     const mm = sold.get(str(s.nmId)) ?? new Map<string, number>(); mm.set(mo, (mm.get(mo) ?? 0) + (s.isReturn ? -1 : 1)); sold.set(str(s.nmId), mm); }
   const wb = new Map<string, number>(); for (const s of i.stocks) wb.set(str(s.nmId), (wb.get(str(s.nmId)) ?? 0) + num(s.quantity));
   const tr = new Map<string, number>();
-  for (const s of i.supplies) if (IN_TRANSIT.has(str(s.status))) for (const g of s.goods ?? []) if (g.nmId) tr.set(str(g.nmId), (tr.get(str(g.nmId)) ?? 0) + Math.max(0, num(g.quantity) - num(g.accepted)));
+  for (const s of i.supplies) if (!isExcludedWbSupply(s) && IN_TRANSIT.has(str(s.status))) for (const g of s.goods ?? []) if (g.nmId) tr.set(str(g.nmId), (tr.get(str(g.nmId)) ?? 0) + Math.max(0, num(g.quantity) - num(g.accepted)));
   const rows: OrderRow[] = i.items.map((x) => {
     const mm = sold.get(str(x.nmId)) ?? new Map<string, number>();
     const months = ms.map((m) => ({ month: m.month, sold: Math.max(0, mm.get(m.month) ?? 0) }));

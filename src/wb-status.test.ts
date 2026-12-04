@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanWarehouseName, homeWbStock, wbSupplyStatusName } from "./wb-status.js";
+import { cleanWarehouseName, homeWbStock, isExcludedWbSupply, wbSupplyStatusName } from "./wb-status.js";
 import { withExpense } from "../web/src/money-state.js";
 
 describe("wb-status", () => {
@@ -25,6 +25,23 @@ describe("wb-status", () => {
       ] });
     expect(r).toEqual({ fbo: 15, fboAt: "2026-11-05T03:00:00Z", transit: 11, transitSupplies: 2, suppliesAt: "2026-11-02T00:00:00Z" });
     expect(homeWbStock(null, null)).toEqual({ fbo: 0, fboAt: null, transit: 0, transitSupplies: 0, suppliesAt: null });
+  });
+  it("excludes listed WB supplies from the in-transit tile", () => {
+    expect(isExcludedWbSupply({ supplyId: "37980757" })).toBe(true);
+    expect(isExcludedWbSupply({ preorderId: "37980757" })).toBe(true);
+    expect(isExcludedWbSupply({ supplyId: "17539517" })).toBe(false);
+    const r = homeWbStock(null, {
+      at: "2026-11-06T03:31:22.213Z",
+      rows: [
+        { supplyId: "37980757", status: "3", goods: [{ quantity: 1576, accepted: 0 }] },
+        { supplyId: "17539517", status: "3", goods: [{ quantity: 880, accepted: 0 }] },
+        { supplyId: "27422187", status: "2", goods: [{ quantity: 200, accepted: 0 }] },
+        { supplyId: "31448382", status: "3", goods: [{ quantity: 80, accepted: 0 }] },
+        { supplyId: "40883293", status: "4", goods: [{ quantity: 984, accepted: 983 }] },
+      ],
+    });
+    expect(r.transit).toBe(1161);
+    expect(r.transitSupplies).toBe(4);
   });
 });
 

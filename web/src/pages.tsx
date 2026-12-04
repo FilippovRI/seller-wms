@@ -75,7 +75,7 @@ export function HomePage() {
   const tracker = useData<{ items: Array<{ id: string; title: string; kind: "backlog" | "bug"; status: "open" | "in_progress" | "done" }> }>(admin ? "/api/tracker" : null);
   const orders = useData<{ orders: Array<{ id: string; platform: string; external_id: string; status: string }> }>(admin ? "/api/marketplace/orders" : null);
   const supplies = useData<{ supplies: Array<{ id: string; platform: string; status: string }> }>(admin ? "/api/fbo-supplies" : null);
-  const wbStock = useData<{ fbo: number; fboAt: string | null; transit: number; transitSupplies: number; suppliesAt: string | null }>(fulfillment ? null : "/api/home/wb-stock");
+  const wbStock = useData<{ fbo: number; fboAt: string | null; transit: number; transitSupplies: number; suppliesAt: string | null; refreshing?: boolean; progress?: string; refreshError?: string }>(fulfillment ? null : "/api/home/wb-stock");
 
   const rows = balances.data?.rows ?? [];
   const sum = (type: string) => rows.filter((row) => row.warehouseType === type).reduce((total, row) => total + row.onHand, 0);
@@ -86,6 +86,28 @@ export function HomePage() {
   const liveSupplies = supplies.data?.supplies.filter((supply) => supply.status !== "received") ?? [];
   const backlog = tracker.data?.items.filter((item) => item.status !== "done") ?? [];
   const error = balances.error || wbStock.error || documents.error || tasks.error || tracker.error || orders.error || supplies.error;
+  const [wbStarting, setWbStarting] = useState(false);
+  const [wbRefreshMsg, setWbRefreshMsg] = useState("");
+  const wbRefreshing = Boolean(wbStock.data?.refreshing) || wbStarting;
+  useEffect(() => {
+    if (!wbStock.data?.refreshing) return;
+    const timer = setInterval(() => { void wbStock.reload(); }, 5000);
+    return () => clearInterval(timer);
+  }, [wbStock.data?.refreshing]);
+  async function refreshWb() {
+    setWbRefreshMsg("");
+    setWbStarting(true);
+    try {
+      await api("/api/history/wb-daily", { method: "POST" });
+      await wbStock.reload();
+    } catch (reason) {
+      const text = reason instanceof Error ? reason.message : "Ошибка";
+      if (/уже идёт/i.test(text)) await wbStock.reload();
+      else setWbRefreshMsg(text);
+    } finally {
+      setWbStarting(false);
+    }
+  }
 
   return (
     <section>
@@ -100,6 +122,15 @@ export function HomePage() {
         {fulfillment ? null : <div className="metric"><b>{openTasks.length}</b><span>Задания склада</span></div>}
         <div className="metric"><b>{liveDocs.length}</b><span>Документы в работе</span></div>
       </div>
+      {fulfillment ? null : (
+        <p style={{ marginTop: 10 }}>
+          <button disabled={wbRefreshing} title="Подтянуть с WB заказы, продажи, остатки и поставки. Может занять несколько минут." onClick={() => void refreshWb()}>
+            {wbRefreshing ? "Обновляю данные WB…" : "Обновить данные WB"}
+          </button>
+          {wbStock.data?.progress ? <small style={{ marginLeft: 8 }}>{wbStock.data.progress}</small> : null}
+          {(wbRefreshMsg || wbStock.data?.refreshError) ? <small className="error" style={{ marginLeft: 8 }}>{wbRefreshMsg || wbStock.data?.refreshError}</small> : null}
+        </p>
+      )}
       <div className="panel" style={{ marginTop: 14 }}>
         <h2>Актуальные дела</h2>
         {openTasks.length + liveDocs.length + liveOrders.length + liveSupplies.length === 0 ? <p className="lead">Открытых дел нет.</p> : (
